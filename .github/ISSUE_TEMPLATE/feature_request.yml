@@ -1,0 +1,15 @@
+name: Feature request
+description: Suggest a type, tag, or option to support
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What do you want to do?
+      description: Show the TypeScript you have and the schema you'd like to get.
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: What do you do now?

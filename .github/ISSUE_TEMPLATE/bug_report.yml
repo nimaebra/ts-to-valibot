@@ -1,0 +1,33 @@
+name: Bug report
+description: Wrong output, a crash, or a confusing message
+labels: [bug]
+body:
+  - type: textarea
+    id: input
+    attributes:
+      label: TypeScript input
+      description: The smallest type that shows the problem.
+      render: ts
+    validations:
+      required: true
+  - type: textarea
+    id: output
+    attributes:
+      label: Actual and expected output
+      description: The generated schema or error message, and what you expected instead.
+    validations:
+      required: true
+  - type: textarea
+    id: options
+    attributes:
+      label: Command or config
+      render: shell
+    validations:
+      required: true
+  - type: input
+    id: versions
+    attributes:
+      label: Versions
+      placeholder: ts-to-valibot 0.1.0, valibot 1.6.0, Node.js 24
+    validations:
+      required: true
