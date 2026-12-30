@@ -1,0 +1,60 @@
+# Supported types
+
+Everything in the first two tables is checked against the source type after generation. Types in [approximations](#approximations) produce a warning.
+
+## Basic types
+
+| TypeScript                                       | Valibot                                                    |
+| ------------------------------------------------ | ---------------------------------------------------------- |
+| `string`, `number`, `boolean`, `bigint`, …       | `v.string()`, `v.number()`, `v.boolean()`, `v.bigint()`, … |
+| `'a'`, `1`, `10n`, `true`                        | `v.literal(...)`                                           |
+| `'a' \| 'b'`                                     | `v.picklist(['a', 'b'])`                                   |
+| `enum Role`, `Role.Admin`                        | `v.enum(Role)`, `v.literal(Role.Admin)`                    |
+| `const enum Role`                                | `v.picklist([...])`                                        |
+| `Date`, `File`, `Blob`                           | `v.date()`, `v.file()`, `v.blob()`                         |
+| `URL`, `RegExp`, `Uint8Array`, and other classes | `v.instance(...)`, for built-in classes                    |
+| `object`                                         | `v.record(v.string(), v.unknown())`                        |
+
+## Composed types
+
+| TypeScript                          | Valibot                                                         |
+| ----------------------------------- | --------------------------------------------------------------- |
+| `interface`, `{ ... }`              | `v.object({...})`, or the strict and loose versions             |
+| `interface B extends A`             | `v.object({ ...aSchema.entries, ... })`                         |
+| `a?: T`                             | `v.optional(...)`, or `v.exactOptional(...)`                    |
+| `T \| null`, `T \| undefined`, both | `v.nullable(...)`, `v.undefinedable(...)`, and `v.nullish(...)` |
+| `T[]`, `Set<T>`, `Map<K, V>`        | `v.array(...)`, `v.set(...)`, `v.map(...)`                      |
+| `[A, B?]`, `[A, ...B[]]`            | `v.tuple([...])`, `v.tupleWithRest([...], ...)`                 |
+| `readonly T[]`, `readonly a: T`     | `v.pipe(..., v.readonly())`                                     |
+| `Record<string, T>`                 | `v.record(v.string(), ...)`                                     |
+| `Record<'a' \| 'b', T>`             | `v.object({ a: ..., b: ... })`                                  |
+| `{ a: T; [key: string]: U }`        | `v.objectWithRest({ a: ... }, ...)`                             |
+| `A \| B`                            | `v.variant(...)` with a discriminator, otherwise `v.union(...)` |
+| `A & B`                             | `v.intersect([...])`, or one merged object in strict mode       |
+| `Partial`, `Required`               | `v.partial(...)`, `v.required(...)`                             |
+| `Pick`, `Omit`                      | `v.pick(...)`, `v.omit(...)`                                    |
+| Recursive types                     | `v.lazy(...)`                                                   |
+
+Other utility types, mapped and conditional types, `keyof`, `typeof`, indexed access, and instantiated generics are resolved by TypeScript first, and then converted as above.
+
+## Approximations
+
+| Warning                                           | What is checked instead                                                             |
+| ------------------------------------------------- | ----------------------------------------------------------------------------------- |
+| `UNSUPPORTED_TEMPLATE_LITERAL`                    | `` `id-${string}` `` is checked as a string. Add `@pattern` to be more precise      |
+| `FUNCTION_TYPE_APPROX`                            | The value is a function; its parameters and return type are unknown                 |
+| `PROMISE_TYPE_APPROX`                             | The value is a promise; what it resolves to is unknown                              |
+| `BRANDED_TYPE_APPROX`                             | `string & { __brand: 'Id' }` is checked as a string                                 |
+| `TUPLE_REST_APPROX`                               | `[...string[], number]` is checked as an array of strings and numbers               |
+| `INDEX_KEY_APPROX`                                | Number and template literal keys are not checked, because object keys are strings   |
+| `SYMBOL_KEY_IGNORED`, `CALL_SIGNATURE_IGNORED`    | The rest of the object                                                              |
+| `CLASS_TYPE_APPROX`                               | The public members of your own classes                                              |
+| `ENUM_NOT_EXPORTED`, `ENUM_TYPE_APPROX`           | The enum's values, because the enum itself can't be imported                        |
+| `RECURSIVE_TYPE`, `RECURSIVE_UTILITY`             | Nothing at the marked position. Move the recursive part to its own non-generic type |
+| `UNRESOLVED_TYPE_REF`, `UNSUPPORTED_COMPLEX_TYPE` | Nothing; see `unsupportedFallback` in [configuration](configuration.md)             |
+| `UNSUPPORTED_PARENT`                              | The interface without that parent                                                   |
+| `GENERIC_DECLARATION_SKIPPED`                     | Generic types have no schema of their own; only their uses do                       |
+
+With `--strict`, types that can't be converted (`UNSUPPORTED_…`, `UNRESOLVED_TYPE_REF`, and `RECURSIVE_TYPE`) are errors. The other warnings stay warnings.
+
+With `exactOptionalPropertyTypes`, optional tuple elements can't be compared with the source type, and `Partial` or `Required` of an interface marked `@strict` or `@loose` uses the default object mode.
