@@ -15,7 +15,9 @@ export function createProject(files: Record<string, string>): TestProject {
   // The real path matters on macOS, where the temp directory is behind a symlink
   const root = fs.realpathSync(os.tmpdir());
   const directory = fs.mkdtempSync(path.join(root, 'ts-to-valibot-'));
-  onTestFinished(() => fs.rmSync(directory, { recursive: true, force: true }));
+  onTestFinished(() =>
+    fs.rmSync(directory, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }),
+  );
 
   const resolve = (file: string) => path.join(directory, file);
   const project: TestProject = {

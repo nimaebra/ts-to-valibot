@@ -10,12 +10,16 @@ const execFileAsync = promisify(execFile);
 
 function startWatching(directory: string, ...args: string[]) {
   const child = spawn(process.execPath, [CLI_PATH, ...args, '--watch'], { cwd: directory });
-  onTestFinished(() => void child.kill('SIGKILL'));
-
   let output = '';
   child.stdout.on('data', (chunk: Buffer) => (output += chunk.toString()));
   child.stderr.on('data', (chunk: Buffer) => (output += chunk.toString()));
   const exited = new Promise<number | null>((resolve) => child.once('exit', resolve));
+  // Windows can't delete the project directory while the process is still using it
+  onTestFinished(async () => {
+    child.kill('SIGKILL');
+    await exited;
+  });
+
   const waitFor = (assertion: () => void) =>
     vi.waitFor(assertion, { timeout: 15_000, interval: 50 });
   return { child, exited, waitFor, getOutput: () => output };
