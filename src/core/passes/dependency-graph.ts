@@ -1,4 +1,9 @@
-import type { AnnotatedSchemaNode, ParsedDeclaration, ParsedFile } from '../ir';
+import {
+  type AnnotatedSchemaNode,
+  type ParsedDeclaration,
+  type ParsedFile,
+  getChildren,
+} from '../ir';
 
 export interface DependencyGraphResult {
   /** Declarations sorted so dependencies appear before dependents (preserving source order for ties) */
@@ -113,53 +118,37 @@ export function analyzeDependencyGraph(parsedFile: ParsedFile): DependencyGraphR
     }
   }
 
+  propagateFlags(ordered, parsedFile);
   return { ordered, recursiveNames };
 }
 
 function markLazyRefs(annotated: AnnotatedSchemaNode, ownScc: Set<string>): void {
-  const n = annotated.node;
-  switch (n.kind) {
-    case 'ref':
-      if (!n.externalModule && ownScc.has(n.targetName)) {
-        n.isLazy = true;
+  const { node } = annotated;
+  if (node.kind === 'ref' && !node.externalModule && ownScc.has(node.targetName)) {
+    node.isLazy = true;
+  }
+  for (const child of getChildren(node)) markLazyRefs(child, ownScc);
+}
+
+/**
+ * A schema that references another one inherits its verification limits:
+ * a default inside `Address` also makes the input and output of `User` differ.
+ */
+function propagateFlags(declarations: ParsedDeclaration[], parsedFile: ParsedFile): void {
+  const flags = ['hasUnverifiableType', 'hasDefault', 'hasReadonly', 'isNarrowed'] as const;
+  let changed = true;
+  while (changed) {
+    changed = false;
+    for (const declaration of declarations) {
+      for (const name of declaration.dependencies) {
+        const dependency = parsedFile.declarationMap.get(name);
+        for (const flag of flags) {
+          if (dependency?.[flag] && !declaration[flag]) {
+            declaration[flag] = true;
+            changed = true;
+          }
+        }
       }
-      break;
-    case 'object':
-      for (const entry of n.entries) {
-        markLazyRefs(entry.schema, ownScc);
-      }
-      if (n.rest) markLazyRefs(n.rest, ownScc);
-      break;
-    case 'array':
-      markLazyRefs(n.item, ownScc);
-      break;
-    case 'tuple':
-      for (const item of n.items) markLazyRefs(item, ownScc);
-      if (n.rest) markLazyRefs(n.rest, ownScc);
-      break;
-    case 'record':
-      markLazyRefs(n.key, ownScc);
-      markLazyRefs(n.value, ownScc);
-      break;
-    case 'set':
-      markLazyRefs(n.value, ownScc);
-      break;
-    case 'map':
-      markLazyRefs(n.key, ownScc);
-      markLazyRefs(n.value, ownScc);
-      break;
-    case 'union':
-    case 'variant':
-    case 'intersection':
-      for (const opt of n.options) markLazyRefs(opt, ownScc);
-      break;
-    case 'wrapper':
-      markLazyRefs(n.inner, ownScc);
-      break;
-    case 'utility':
-      markLazyRefs(n.target, ownScc);
-      break;
-    default:
-      break;
+    }
   }
 }

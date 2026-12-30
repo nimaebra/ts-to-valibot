@@ -1,0 +1,193 @@
+import { describe, expect, it } from 'vitest';
+import { accepts, generateModule } from '../helpers/schemas';
+
+/** Generate one property with a JSDoc comment, on the same line as the property. */
+function generateProperty(tags: string, type: string, isOptional = false) {
+  const source = `
+    export enum E { A = 'a', B = 'b' }
+    export interface Model { /** ${tags} */ value${isOptional ? '?' : ''}: ${type} }
+  `;
+  const { schemas, warnings, code } = generateModule(source);
+  return {
+    warnings,
+    code,
+    accepts: (value: unknown) => accepts(schemas.modelSchema, { value }),
+    parseDefault: () =>
+      (schemas.modelSchema!['~run']({ value: {} }, {}) as { value: { value: unknown } }).value
+        .value,
+  };
+}
+
+describe('validation tags', () => {
+  it.each<{ tags: string; type: string; valid: unknown[]; invalid: unknown[] }>([
+    { tags: '@minimum 1 @maximum 3', type: 'number', valid: [1, 3], invalid: [0.9, 3.1] },
+    { tags: '@minimum .5', type: 'number', valid: [0.5], invalid: [0.4] },
+    { tags: '@minimum -1e3', type: 'number', valid: [-1000], invalid: [-1001] },
+    {
+      tags: '@exclusiveMinimum 0 @exclusiveMaximum 1',
+      type: 'number',
+      valid: [0.5],
+      invalid: [0, 1],
+    },
+    { tags: '@multipleOf 5 @integer', type: 'number', valid: [10], invalid: [3] },
+    { tags: '@minimum 1', type: 'bigint', valid: [1n], invalid: [0n] },
+    {
+      tags: '@minimum 2020-01-01',
+      type: 'Date',
+      valid: [new Date('2020-01-01')],
+      invalid: [new Date('2019-12-31')],
+    },
+    { tags: '@minLength 2 @maxLength 3', type: 'string', valid: ['ab'], invalid: ['a', 'abcd'] },
+    { tags: '@minItems 1 @maxItems 2', type: 'string[]', valid: [['a']], invalid: [[]] },
+    { tags: '@uniqueItems', type: 'number[]', valid: [[1, 2]], invalid: [[1, 1]] },
+    { tags: '@minLength 2', type: 'string | null', valid: [null, 'ab'], invalid: ['a'] },
+    { tags: '@pattern ^a/b$', type: 'string', valid: ['a/b'], invalid: ['ab'] },
+    { tags: '@pattern /^[/]+$/i Slashes', type: 'string', valid: ['//'], invalid: ['a'] },
+    { tags: '@format email', type: 'string', valid: ['a@example.com'], invalid: ['a'] },
+    { tags: '@format ip', type: 'string', valid: ['127.0.0.1', '::1'], invalid: ['1'] },
+    { tags: '@format date', type: 'string', valid: ['2020-01-31'], invalid: ['31.1.2020'] },
+    { tags: '@format hexcolor', type: 'string', valid: ['#fff'], invalid: ['fff'] },
+  ])('applies "$tags" to $type', ({ tags, type, valid, invalid }) => {
+    const property = generateProperty(tags, type);
+    expect(property.warnings).toEqual([]);
+    for (const value of valid) expect(property.accepts(value)).toBe(true);
+    for (const value of invalid) expect(property.accepts(value)).toBe(false);
+  });
+
+  it('validates repeatedly with a global regex', () => {
+    const property = generateProperty('@pattern /^a+$/g', 'string');
+    expect([property.accepts('aa'), property.accepts('aa')]).toEqual([true, true]);
+  });
+
+  it.each([
+    ['@pattern /[/', 'string', 'INVALID_PATTERN'],
+    ['@pattern /a/zz', 'string', 'INVALID_PATTERN'],
+    ['@pattern', 'string', 'INVALID_PATTERN'],
+    ['@minimum abc', 'number', 'INVALID_TAG_VALUE'],
+    ['@minimum 2020-99-99', 'Date', 'INVALID_TAG_VALUE'],
+    ['@format phone', 'string', 'UNKNOWN_FORMAT'],
+    ['@minimum 1', 'string', 'INCOMPATIBLE_TAG'],
+    ['@minimum 1.5', 'bigint', 'INCOMPATIBLE_TAG'],
+    ['@minimum 2020-01-01', 'number', 'INCOMPATIBLE_TAG'],
+    ['@minLength 1', 'number', 'INCOMPATIBLE_TAG'],
+    ['@format email', 'string[]', 'INCOMPATIBLE_TAG'],
+    ['@uniqueItems', 'string', 'INCOMPATIBLE_TAG'],
+    ['@integer', '{ a: string }', 'INCOMPATIBLE_TAG'],
+  ])('ignores "%s" on %s with a warning', (tags, type, code) => {
+    expect(generateProperty(tags, type).warnings).toEqual([code]);
+  });
+});
+
+describe('@default', () => {
+  it.each<[string, string, unknown]>([
+    ['x', 'string', 'x'],
+    ['"quoted"', 'string', 'quoted'],
+    ['5', 'string', '5'],
+    ['-5', 'number', -5],
+    ['false', 'boolean', false],
+    ['10', 'bigint', 10n],
+    ['10n', 'bigint', 10n],
+    ['null', 'string | null', null],
+    ['["a"]', 'string[]', ['a']],
+    ['{ a: 1 }', '{ a: number }', { a: 1 }],
+    ['2020-01-01', 'Date', new Date('2020-01-01')],
+    ['a', "'a' | 'b'", 'a'],
+    ['1', '1 | 2', 1],
+    ['E.B', 'E', 'b'],
+    ['a', 'E | null', 'a'],
+    ['1', 'string | number', 1],
+    ['anything', 'any', 'anything'],
+  ])('uses %s for %s', (text, type, expected) => {
+    for (const isOptional of [true, false]) {
+      const property = generateProperty(`@default ${text}`, type, isOptional);
+      expect(property.warnings).toEqual([]);
+      expect(property.parseDefault()).toEqual(expected);
+    }
+  });
+
+  it.each([
+    ['foo', 'number'],
+    ['1.5', 'bigint'],
+    ['yes', 'boolean'],
+    ['tomorrow', 'Date'],
+    ['a', 'string[]'],
+    ['c', "'a' | 'b'"],
+    ['3', '1 | 2'],
+    ['foo', '{ a: number }'],
+  ])('ignores %s for %s with a warning', (text, type) => {
+    expect(generateProperty(`@default ${text}`, type).warnings).toEqual(['INVALID_DEFAULT']);
+  });
+
+  it('works on readonly, recursive, and referenced types', () => {
+    const { schemas } = generateModule(`
+      export interface Node { /** @default 1 */ readonly size: number; next?: Node }
+      export interface Holder { node: Node }
+    `);
+    expect(accepts(schemas.holderSchema, { node: { next: {} } })).toBe(true);
+  });
+});
+
+describe('comment placement and text', () => {
+  it('ignores a comment that trails the previous property', () => {
+    const { code } = generateModule(`
+      export interface A {
+        a: string; /** @minLength 3 */
+        b: string; /** @minLength 2 */ c: string;
+      }
+    `);
+    expect(code).not.toContain('minLength(3)');
+    expect(code).toContain('c: v.pipe(v.string(), v.minLength(2))');
+  });
+
+  it('uses the closest of several comments', () => {
+    const { code } = generateModule(`
+      /** File header */
+      /** The model */
+      export interface A { a: string }
+    `);
+    expect(code).toContain("v.description('The model')");
+  });
+
+  it('applies tags on type aliases, enums, generics, and inherited properties', () => {
+    const { code, schemas } = generateModule(`
+      /** @minLength 2 */
+      export type Name = string;
+      /** The role */
+      export enum Role { A }
+      interface Box<T> { /** @maxItems 1 */ items: T[] }
+      export interface Names extends Box<Name> { id: 1 }
+    `);
+    expect(accepts(schemas.nameSchema, 'a')).toBe(false);
+    expect(code).toContain("v.pipe(v.enum(Role), v.description('The role'))");
+    expect(accepts(schemas.namesSchema, { id: 1, items: ['aa'] })).toBe(true);
+    expect(accepts(schemas.namesSchema, { id: 1, items: ['aa', 'bb'] })).toBe(false);
+  });
+
+  it('keeps apostrophes, quotes, and line breaks in text intact', () => {
+    const { schemas } = generateModule(`
+      /**
+       * User's "best"
+       * name \\\\ alias
+       * @title "It's \\"quoted\\""
+       * @minLength 2 Don't be short
+       */
+      export type Name = string;
+    `);
+    const pipe = (schemas.nameSchema as unknown as { pipe: Record<string, unknown>[] }).pipe;
+    expect(pipe).toEqual([
+      expect.objectContaining({ type: 'string' }),
+      expect.objectContaining({ type: 'min_length', message: "Don't be short" }),
+      expect.objectContaining({ title: 'It\'s "quoted"' }),
+      expect.objectContaining({ description: 'User\'s "best"\nname \\\\ alias' }),
+    ]);
+  });
+
+  it('supports @strict and @loose on interfaces', () => {
+    const { schemas } = generateModule(`
+      /** @strict */ export interface S { a: 1 }
+      /** @loose */ export interface L { a: 1 }
+    `);
+    expect(accepts(schemas.sSchema, { a: 1, b: 1 })).toBe(false);
+    expect(accepts(schemas.lSchema, { a: 1, b: 1 })).toBe(true);
+  });
+});

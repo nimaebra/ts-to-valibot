@@ -5,7 +5,6 @@ export interface SchemaMetadata {
   description?: string;
   examples?: unknown[];
   deprecated?: boolean;
-  custom?: Record<string, unknown>;
 }
 
 export type PipeActionKind =
@@ -24,8 +23,13 @@ export type PipeActionKind =
   | 'ulid'
   | 'cuid2'
   | 'nanoid'
+  | 'ip'
   | 'ipv4'
   | 'ipv6'
+  | 'mac'
+  | 'emoji'
+  | 'decimal'
+  | 'hexadecimal'
   | 'digits'
   | 'hexColor'
   | 'base64'
@@ -55,20 +59,15 @@ export type PrimitiveType =
   | 'unknown'
   | 'never'
   | 'date'
+  | 'file'
+  | 'blob'
   | 'promise'
   | 'function';
 
 export type LiteralValue = string | number | boolean | bigint;
 
 export type WrapperKind =
-  | 'optional'
-  | 'exactOptional'
-  | 'nullable'
-  | 'nullish'
-  | 'undefinedable'
-  | 'nonNullable'
-  | 'nonOptional'
-  | 'nonNullish';
+  'optional' | 'exactOptional' | 'nullable' | 'nullish' | 'undefinedable' | 'nonNullish';
 
 export type UtilityOp = 'partial' | 'required' | 'pick' | 'omit';
 
@@ -85,6 +84,18 @@ export interface EnumRefInfo {
   memberName: string;
 }
 
+/** A literal default, or a reference to an enum member */
+export type DefaultValue = { value: unknown } | { enumRef: EnumRefInfo };
+
+export interface RefNode {
+  kind: 'ref';
+  /** Declaration name, or the exported name when `externalModule` is set */
+  targetName: string;
+  isLazy?: boolean;
+  /** Generated schema module that exports the referenced schema */
+  externalModule?: string;
+}
+
 export type SchemaNode =
   | { kind: 'primitive'; type: PrimitiveType }
   | { kind: 'literal'; value: LiteralValue; enumRef?: EnumRefInfo }
@@ -93,7 +104,8 @@ export type SchemaNode =
       mode: ObjectMode;
       entries: ObjectPropertyNode[];
       rest?: AnnotatedSchemaNode;
-      extendsRefs?: string[];
+      /** Parents whose `.entries` are spread before `entries` */
+      extendsRefs?: RefNode[];
     }
   | { kind: 'array'; item: AnnotatedSchemaNode }
   | { kind: 'tuple'; items: AnnotatedSchemaNode[]; rest?: AnnotatedSchemaNode }
@@ -104,21 +116,17 @@ export type SchemaNode =
   | { kind: 'variant'; discriminator: string; options: AnnotatedSchemaNode[] }
   | { kind: 'intersection'; options: AnnotatedSchemaNode[] }
   | { kind: 'enum'; enumName: string }
-  | { kind: 'picklist'; values: Array<string | number | bigint> }
-  | {
-      kind: 'ref';
-      targetName: string;
-      isLazy?: boolean;
-      externalModule?: string;
-      /** True when referencing a runtime enum value from another module */
-      isEnumValue?: boolean;
-    }
+  | { kind: 'picklist'; values: (string | number | bigint)[] }
+  | { kind: 'instance'; className: string }
+  /** A plain object schema rebuilt from the entries of a piped one */
+  | { kind: 'objectFrom'; mode: ObjectMode; source: RefNode }
+  | RefNode
   | {
       kind: 'wrapper';
       wrapper: WrapperKind;
       inner: AnnotatedSchemaNode;
-      defaultValue?: unknown;
-      hasDefault?: boolean;
+      /** From the `@default` tag */
+      default?: DefaultValue;
     }
   | {
       kind: 'utility';
@@ -131,53 +139,43 @@ export interface AnnotatedSchemaNode {
   node: SchemaNode;
   actions: PipeActionNode[];
   metadata?: SchemaMetadata;
-  comment?: string;
-  /** Override object mode from `@strict` / `@loose` JSDoc tag */
-  objectModeOverride?: ObjectMode;
-  /** Default value from `@default` JSDoc tag (pending attachment to wrapper) */
-  defaultValue?: unknown;
-  hasDefault?: boolean;
 }
+
+export type DeclarationKind = 'type' | 'interface' | 'enum' | 'constEnum';
 
 export interface ParsedDeclaration {
   name: string;
-  kind: 'type' | 'interface' | 'enum' | 'constEnum';
-  exported: boolean;
+  kind: DeclarationKind;
+  /** Name the source module exports this declaration under; undefined when it is not exported */
+  exportName?: string;
   schema: AnnotatedSchemaNode;
   comment?: string;
   isRecursive: boolean;
+  /** The inferred schema type cannot match the source type, so it is not verified */
   hasUnverifiableType: boolean;
   hasDefault: boolean;
   hasReadonly: boolean;
-  hasOptionalTuple?: boolean;
-  /** Source enum values for `enum` / `const enum` */
-  enumMembers?: Array<{ name: string; value: string | number }>;
+  /** The inferred schema type is assignable to the source type, but not the reverse */
+  isNarrowed: boolean;
   /** Local declaration names this declaration references */
   dependencies: Set<string>;
-  /** True if the declaration has uninstantiated type parameters */
-  hasTypeParameters?: boolean;
-  /** Line/column for diagnostics */
   line?: number;
   column?: number;
-  file?: string;
 }
 
 export interface ExternalImportInfo {
   /** Original identifier imported from the external module */
   importedName: string;
-  /** Local identifier alias inside the source file */
-  localName: string;
   /** Original module specifier in the source file */
   moduleSpecifier: string;
   /** Resolved generated schema module specifier (if mapped) */
   resolvedSchemaModule?: string;
-  /** True if `import type` in source */
-  isTypeOnly: boolean;
-  /** True if the imported symbol is a runtime enum */
-  isEnum: boolean;
+  /** True if the imported type is a plain object, so its schema has `.entries` */
+  isObject: boolean;
 }
 
 export interface ParsedFile {
+  /** Declarations to emit */
   declarations: ParsedDeclaration[];
   externalImports: Map<string, ExternalImportInfo>;
   /** Map from local declaration name to ParsedDeclaration */
@@ -188,12 +186,46 @@ export function createAnnotated(
   node: SchemaNode,
   extras?: Partial<Omit<AnnotatedSchemaNode, 'node'>>,
 ): AnnotatedSchemaNode {
-  return {
-    node,
-    actions: extras?.actions ? [...extras.actions] : [],
-    ...(extras?.metadata ? { metadata: extras.metadata } : {}),
-    ...(extras?.comment ? { comment: extras.comment } : {}),
-    ...(extras?.objectModeOverride ? { objectModeOverride: extras.objectModeOverride } : {}),
-    ...(extras?.hasDefault ? { hasDefault: true, defaultValue: extras.defaultValue } : {}),
-  };
+  return { node, ...extras, actions: extras?.actions ? [...extras.actions] : [] };
+}
+
+export function primitive(type: PrimitiveType): AnnotatedSchemaNode {
+  return createAnnotated({ kind: 'primitive', type });
+}
+
+export function isPrimitive(annotated: AnnotatedSchemaNode, type: PrimitiveType): boolean {
+  return annotated.node.kind === 'primitive' && annotated.node.type === type;
+}
+
+/** Return the direct child schemas of a node. */
+export function getChildren(node: SchemaNode): AnnotatedSchemaNode[] {
+  switch (node.kind) {
+    case 'object':
+      return [...node.entries.map((entry) => entry.schema), ...(node.rest ? [node.rest] : [])];
+    case 'array':
+      return [node.item];
+    case 'tuple':
+      return [...node.items, ...(node.rest ? [node.rest] : [])];
+    case 'set':
+      return [node.value];
+    case 'record':
+    case 'map':
+      return [node.key, node.value];
+    case 'union':
+    case 'variant':
+    case 'intersection':
+      return node.options;
+    case 'wrapper':
+      return [node.inner];
+    case 'utility':
+      return [node.target];
+    case 'primitive':
+    case 'literal':
+    case 'enum':
+    case 'picklist':
+    case 'instance':
+    case 'objectFrom':
+    case 'ref':
+      return [];
+  }
 }

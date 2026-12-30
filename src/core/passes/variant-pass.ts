@@ -1,4 +1,9 @@
-import type { AnnotatedSchemaNode, ParsedDeclaration, ParsedFile } from '../ir';
+import {
+  type AnnotatedSchemaNode,
+  type ParsedDeclaration,
+  type ParsedFile,
+  getChildren,
+} from '../ir';
 
 const PREFERRED_DISCRIMINATORS = ['type', 'kind', 'tag', 'status', '_type', 'event'];
 
@@ -18,54 +23,13 @@ function transformNode(
   annotated: AnnotatedSchemaNode,
   declMap: Map<string, ParsedDeclaration>,
 ): void {
-  const n = annotated.node;
-  switch (n.kind) {
-    case 'union': {
-      for (const opt of n.options) transformNode(opt, declMap);
-      const discriminator = detectDiscriminator(n.options, declMap);
-      if (discriminator) {
-        annotated.node = {
-          kind: 'variant',
-          discriminator,
-          options: n.options,
-        };
-      }
-      break;
-    }
-    case 'variant':
-    case 'intersection':
-      for (const opt of n.options) transformNode(opt, declMap);
-      break;
-    case 'object':
-      for (const entry of n.entries) transformNode(entry.schema, declMap);
-      if (n.rest) transformNode(n.rest, declMap);
-      break;
-    case 'array':
-      transformNode(n.item, declMap);
-      break;
-    case 'tuple':
-      for (const item of n.items) transformNode(item, declMap);
-      if (n.rest) transformNode(n.rest, declMap);
-      break;
-    case 'record':
-      transformNode(n.key, declMap);
-      transformNode(n.value, declMap);
-      break;
-    case 'set':
-      transformNode(n.value, declMap);
-      break;
-    case 'map':
-      transformNode(n.key, declMap);
-      transformNode(n.value, declMap);
-      break;
-    case 'wrapper':
-      transformNode(n.inner, declMap);
-      break;
-    case 'utility':
-      transformNode(n.target, declMap);
-      break;
-    default:
-      break;
+  const { node } = annotated;
+  for (const child of getChildren(node)) transformNode(child, declMap);
+  if (node.kind !== 'union') return;
+
+  const discriminator = detectDiscriminator(node.options, declMap);
+  if (discriminator !== undefined) {
+    annotated.node = { kind: 'variant', discriminator, options: node.options };
   }
 }
 
@@ -76,11 +40,10 @@ export function detectDiscriminator(
   if (options.length < 2) return undefined;
 
   // Resolve each branch to its underlying object schema (or reject if incompatible)
-  const branchEntries: Array<Map<string, string | number | boolean | bigint>> = [];
+  const branchEntries: Map<string, string | number | boolean | bigint>[] = [];
   const candidateKeys: string[] = [];
 
-  for (let i = 0; i < options.length; i++) {
-    const opt = options[i]!;
+  for (const [i, opt] of options.entries()) {
     // Valibot's VariantObjectOption forbids top-level pipe wrappers/lazy/metadata
     if (opt.actions.length > 0 || opt.metadata) return undefined;
 
@@ -128,18 +91,16 @@ export function detectDiscriminator(
 function resolveObjectBranch(
   annotated: AnnotatedSchemaNode,
   declMap: Map<string, ParsedDeclaration>,
-  seen = new Set<string>(),
 ): Extract<AnnotatedSchemaNode['node'], { kind: 'object' }> | undefined {
   const n = annotated.node;
   if (n.kind === 'object') {
     return n;
   }
-  if (n.kind === 'ref' && !n.externalModule && !n.isLazy && !seen.has(n.targetName)) {
+  if (n.kind === 'ref' && !n.externalModule && !n.isLazy) {
     const decl = declMap.get(n.targetName);
     if (!decl || decl.isRecursive) return undefined;
     if (decl.schema.actions.length > 0 || decl.schema.metadata) return undefined;
-    seen.add(n.targetName);
-    return resolveObjectBranch(decl.schema, declMap, seen);
+    return resolveObjectBranch(decl.schema, declMap);
   }
   return undefined;
 }

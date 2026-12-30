@@ -1,31 +1,8 @@
 import { toJsonSchema } from '@valibot/to-json-schema';
-import ts from 'typescript';
 import * as v from 'valibot';
 import { describe, expect, it } from 'vitest';
 import { generate } from '../../src/core/generate';
-
-/**
- * Compile generated TS schema code to JS and evaluate it against real Valibot v1.
- */
-function loadGeneratedSchemas(schemaCode: string): Record<string, v.GenericSchema> {
-  // Strip type-only imports and transpile TS -> CJS
-  const transpiled = ts.transpileModule(schemaCode, {
-    compilerOptions: {
-      module: ts.ModuleKind.CommonJS,
-      target: ts.ScriptTarget.ES2022,
-    },
-  }).outputText;
-
-  const exportsObj: Record<string, any> = {};
-  const fakeRequire = (spec: string) => {
-    if (spec === 'valibot') return v;
-    throw new Error(`Unexpected runtime require: ${spec}`);
-  };
-
-  const fn = new Function('require', 'exports', transpiled);
-  fn(fakeRequire, exportsObj);
-  return exportsObj;
-}
+import { loadGeneratedSchemas } from '../helpers/schemas';
 
 describe('runtime validation with Valibot v1', () => {
   it('enforces JSDoc constraints, @uniqueItems, @default, and @strict', () => {
@@ -68,10 +45,7 @@ describe('runtime validation with Valibot v1', () => {
       balance: 10.5,
       roles: ['admin', 'editor'],
     });
-    expect(ok.success).toBe(true);
-    if (ok.success) {
-      expect((ok.output as any).status).toBe('active');
-    }
+    expect(ok).toMatchObject({ success: true, output: { status: 'active' } });
 
     // Reject invalid email
     expect(
@@ -128,7 +102,7 @@ describe('runtime validation with Valibot v1', () => {
     const jsonSchema = toJsonSchema(accountSchema, { errorMode: 'ignore' });
     expect(jsonSchema.title).toBe('Account');
     expect(jsonSchema.description).toBe('Registered account');
-    expect((jsonSchema as any).properties.oldId.deprecated).toBe(true);
+    expect(jsonSchema.properties).toMatchObject({ oldId: { deprecated: true } });
   });
 
   it('validates v.variant discriminated unions and v.lazy recursive trees', () => {

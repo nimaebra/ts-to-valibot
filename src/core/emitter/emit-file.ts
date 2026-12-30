@@ -1,104 +1,140 @@
-import type { ParsedDeclaration, ParsedFile } from '../ir';
+import type { ParsedDeclaration, RefNode } from '../ir';
 import type { PlannedImports } from '../passes/imports-pass';
 import type { ImportStyle, MetadataMode } from '../types';
-import { emitAnnotatedNode } from './emit-node';
+import { type EmitContext, emitAnnotatedNode } from './emit-node';
 import { ImportTracker } from './import-tracker';
 
 export interface EmitFileOptions {
-  ordered: ParsedDeclaration[];
-  parsedFile: ParsedFile;
+  declarations: ParsedDeclaration[];
   plannedImports: PlannedImports;
   sourceImportPath: string;
   importStyle: ImportStyle;
   metadataMode: MetadataMode;
   keepComments: boolean;
   getSchemaName: (identifier: string) => string;
-  headerComment?: string | false;
+  headerComment?: string | false | undefined;
+  /** Rewrite the import paths of other generated schema files */
+  mapSchemaModule?: (moduleSpecifier: string) => string;
 }
 
 export function emitValibotFile(options: EmitFileOptions): string {
-  const { ordered, parsedFile, plannedImports, sourceImportPath } = options;
+  const { declarations, plannedImports, getSchemaName } = options;
+  const names = allocateNames(declarations, plannedImports, getSchemaName);
 
-  // Reserve all local schema names, declaration names, and imported names to avoid collisions
-  const reservedNames = new Set<string>();
-  for (const decl of ordered) {
-    reservedNames.add(options.getSchemaName(decl.name));
-  }
-  for (const name of plannedImports.sourceRuntimeEnums) reservedNames.add(name);
-  for (const name of plannedImports.sourceTypeImports) reservedNames.add(name);
-  for (const names of plannedImports.externalSchemaImports.values()) {
-    for (const n of names) reservedNames.add(n);
-  }
-
-  const tracker = new ImportTracker(options.importStyle, reservedNames);
-  const ctx = {
+  const tracker = new ImportTracker(options.importStyle, names.used);
+  const ctx: EmitContext = {
     tracker,
-    getSchemaName: options.getSchemaName,
+    getReferenceName: (reference) =>
+      names.external.get(getReferenceKey(reference)) ?? getSchemaName(reference.targetName),
+    getSourceName: (name) => names.source.get(name) ?? name,
     metadataMode: options.metadataMode,
     keepComments: options.keepComments,
-    declarationMap: parsedFile.declarationMap,
   };
 
-  // Emit declarations first so ImportTracker knows exact Valibot imports used
-  const declarationBlocks: string[] = [];
-  for (const decl of ordered) {
-    const schemaName = options.getSchemaName(decl.name);
-    const expr = emitAnnotatedNode(decl.schema, ctx, 0);
+  // Emit declarations first so the tracker knows which Valibot imports are needed
+  const blocks = declarations.map((declaration) => emitDeclaration(declaration, ctx, options));
 
-    let typeAnnotation = '';
-    if (decl.isRecursive) {
-      const genericSchema = tracker.useType('GenericSchema');
-      if (decl.hasDefault || decl.hasReadonly) {
-        typeAnnotation = `: ${genericSchema}<any, ${decl.name}>`;
-      } else {
-        typeAnnotation = `: ${genericSchema}<${decl.name}>`;
-      }
-    }
+  const imports: string[] = [];
+  if (blocks.length > 0) imports.push(tracker.renderImport());
 
-    const lines: string[] = [];
-    if (options.keepComments && decl.comment) {
-      lines.push(decl.comment);
-    }
-    const exportKeyword = decl.exported ? 'export ' : '';
-    lines.push(`${exportKeyword}const ${schemaName}${typeAnnotation} = ${expr};`);
-    declarationBlocks.push(lines.join('\n'));
-  }
+  const exportNames = new Map(
+    declarations.map((declaration) => [declaration.name, declaration.exportName]),
+  );
+  const renderSourceImport = (keyword: string, sourceNames: Set<string>) => {
+    if (sourceNames.size === 0) return;
+    const specifiers = [...sourceNames].sort().map((name) => {
+      const exportName = exportNames.get(name) ?? name;
+      const localName = ctx.getSourceName(name);
+      return exportName === localName ? localName : `${exportName} as ${localName}`;
+    });
+    imports.push(`${keyword} { ${specifiers.join(', ')} } from '${options.sourceImportPath}';`);
+  };
+  renderSourceImport('import', plannedImports.sourceEnums);
+  renderSourceImport('import type', plannedImports.sourceTypes);
 
-  // Assemble imports
-  const importLines: string[] = [];
+  imports.push(...renderExternalImports(plannedImports, names.external, options));
 
-  if (declarationBlocks.length > 0) {
-    const valibotImport = tracker.renderImport();
-    if (valibotImport) importLines.push(valibotImport);
-  }
-
-  const sourceEnums = Array.from(plannedImports.sourceRuntimeEnums).sort();
-  if (sourceEnums.length > 0) {
-    importLines.push(`import { ${sourceEnums.join(', ')} } from '${sourceImportPath}';`);
-  }
-
-  const sourceTypes = Array.from(plannedImports.sourceTypeImports).sort();
-  if (sourceTypes.length > 0) {
-    importLines.push(`import type { ${sourceTypes.join(', ')} } from '${sourceImportPath}';`);
-  }
-
-  const sortedModules = Array.from(plannedImports.externalSchemaImports.keys()).sort();
-  for (const mod of sortedModules) {
-    const names = Array.from(plannedImports.externalSchemaImports.get(mod)!).sort();
-    importLines.push(`import { ${names.join(', ')} } from '${mod}';`);
-  }
-
-  // Build final file
   const sections: string[] = [];
   if (options.headerComment !== false) {
     sections.push(options.headerComment ?? '// Generated by ts-to-valibot');
   }
-  if (importLines.length > 0) {
-    sections.push(importLines.join('\n'));
-  }
-  if (declarationBlocks.length > 0) {
-    sections.push(declarationBlocks.join('\n\n'));
+  if (imports.length > 0) sections.push(imports.join('\n'));
+  // Without any schema, still produce a valid module
+  sections.push(...(blocks.length > 0 ? blocks : ['export {};']));
+  return `${sections.join('\n\n')}\n`;
+}
+
+function emitDeclaration(
+  declaration: ParsedDeclaration,
+  ctx: EmitContext,
+  options: EmitFileOptions,
+): string {
+  let annotation = '';
+  if (declaration.isRecursive) {
+    const genericSchema = ctx.tracker.useType('GenericSchema');
+    // A type that isn't exported can't be named in the generated file
+    const type = declaration.exportName ? ctx.getSourceName(declaration.name) : 'any';
+    const hasDifferentInput = declaration.hasDefault || declaration.hasReadonly;
+    annotation = `: ${genericSchema}<${hasDifferentInput ? 'any, ' : ''}${type}>`;
   }
 
-  return `${sections.join('\n\n')}\n`;
+  const comment = options.keepComments && declaration.comment ? `${declaration.comment}\n` : '';
+  const exportKeyword = declaration.exportName ? 'export ' : '';
+  const name = options.getSchemaName(declaration.name);
+  const expression = emitAnnotatedNode(declaration.schema, ctx);
+  return `${comment}${exportKeyword}const ${name}${annotation} = ${expression};`;
+}
+
+function renderExternalImports(
+  plannedImports: PlannedImports,
+  localNames: Map<string, string>,
+  options: EmitFileOptions,
+): string[] {
+  const modules = new Map<string, Set<string>>();
+  for (const reference of plannedImports.externalSchemas) {
+    const moduleSpecifier = reference.externalModule!;
+    const schemaName = options.getSchemaName(reference.targetName);
+    const localName = localNames.get(getReferenceKey(reference))!;
+    const specifiers = modules.get(moduleSpecifier) ?? new Set();
+    specifiers.add(schemaName === localName ? schemaName : `${schemaName} as ${localName}`);
+    modules.set(moduleSpecifier, specifiers);
+  }
+  return [...modules]
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([module, specifiers]) => {
+      const path = options.mapSchemaModule?.(module) ?? module;
+      return `import { ${[...specifiers].sort().join(', ')} } from '${path}';`;
+    });
+}
+
+export function getReferenceKey(reference: RefNode): string {
+  return `${reference.externalModule ?? ''}#${reference.targetName}`;
+}
+
+/** Give every imported name a local name that doesn't clash with a generated schema. */
+function allocateNames(
+  declarations: ParsedDeclaration[],
+  plannedImports: PlannedImports,
+  getSchemaName: (identifier: string) => string,
+) {
+  const used = new Set(declarations.map(({ name }) => getSchemaName(name)));
+  const allocate = (name: string, suffix: string) => {
+    let candidate = name;
+    for (let i = 1; used.has(candidate); i++) candidate = `${name}${suffix}${i > 1 ? i : ''}`;
+    used.add(candidate);
+    return candidate;
+  };
+
+  const source = new Map<string, string>();
+  for (const name of [...plannedImports.sourceEnums, ...plannedImports.sourceTypes]) {
+    if (!source.has(name)) source.set(name, allocate(name, 'Source'));
+  }
+  const external = new Map<string, string>();
+  for (const reference of plannedImports.externalSchemas) {
+    const key = getReferenceKey(reference);
+    if (!external.has(key)) {
+      external.set(key, allocate(getSchemaName(reference.targetName), 'External'));
+    }
+  }
+  return { used, source, external };
 }

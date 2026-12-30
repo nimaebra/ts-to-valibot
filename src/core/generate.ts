@@ -1,138 +1,182 @@
-import path from 'node:path';
-import { emitValibotFile } from './emitter/emit-file';
-import { defaultGetSchemaName } from './naming';
+import { createDiagnostic } from './diagnostics';
+import { emitValibotFile, getReferenceKey } from './emitter/emit-file';
+import type { ParsedDeclaration, ParsedFile } from './ir';
+import { defaultGetSchemaName, isValidIdentifier } from './naming';
 import { parseFile } from './parser/parse-file';
 import { analyzeDependencyGraph } from './passes/dependency-graph';
-import { planImports } from './passes/imports-pass';
-import { runPicklistPass } from './passes/picklist-pass';
+import { type PlannedImports, planImports } from './passes/imports-pass';
+import { runObjectPass } from './passes/object-pass';
+import { runUnionPass } from './passes/union-pass';
 import { runVariantPass } from './passes/variant-pass';
-import { createVirtualProgram } from './program';
-import type { GenerateOptions, GenerateResult, GeneratedSchemaInfo } from './types';
+import { createSourceProgram, getSourceErrors, getSourcePath, stripExtension } from './program';
+import type { Diagnostic, GenerateOptions, GenerateResult, GeneratedSchemaInfo } from './types';
 import { generateIntegrationTestFile } from './validator/generate-test-file';
-import { verifyTypesInMemory } from './validator/verify-types';
+import { type ExternalSchema, verifyTypesInMemory } from './validator/verify-types';
 
 /**
- * Generate Valibot v1 runtime schemas from TypeScript source text.
+ * Generate Valibot v1 schemas from TypeScript source text.
  */
 export function generate(options: GenerateOptions): GenerateResult {
   const getSchemaName = options.getSchemaName ?? defaultGetSchemaName;
-  const importStyle = options.importStyle ?? 'namespace';
   const objectMode = options.objectMode ?? 'object';
-  const enumStrategy = options.enumStrategy ?? 'enum';
-  const useVariant = options.useVariant ?? true;
-  const metadataMode = options.metadataMode ?? 'actions';
-  const unsupportedFallback = options.unsupportedFallback ?? 'unknown';
   const validationMode = options.validationMode ?? 'assignable';
-  const keepComments = options.keepComments ?? false;
-  const includeNonExported = options.includeNonExported ?? false;
-  const skipValidation = options.skipValidation ?? false;
 
-  // 1. Build TS Program & TypeChecker
-  const programCtx = createVirtualProgram({
-    sourceText: options.sourceText,
-    sourceFilePath: options.sourceFilePath,
-    tsconfigPath: options.tsconfigPath,
-    exactOptionalPropertyTypesOverride: options.exactOptionalPropertyTypes,
-  });
+  const context = createSourceProgram(options);
+  const { sourceFile, checker, isGlobalTypesFile, exactOptionalPropertyTypes } = context;
+  const sourceErrors = getSourceErrors(context);
 
-  const exactOptionalPropertyTypes =
-    options.exactOptionalPropertyTypes ?? programCtx.exactOptionalPropertyTypes;
-
-  // 2. Parse TS AST + JSDoc into IR
   const { parsedFile, warnings, errors } = parseFile({
-    sourceFile: programCtx.sourceFile,
-    checker: programCtx.checker,
+    sourceFile,
+    checker,
+    isGlobalTypesFile,
     objectMode,
-    enumStrategy,
+    enumStrategy: options.enumStrategy ?? 'enum',
     exactOptionalPropertyTypes,
-    unsupportedFallback,
-    includeNonExported,
+    unsupportedFallback: options.unsupportedFallback ?? 'unknown',
+    includeNonExported: options.includeNonExported ?? false,
     nameFilter: options.nameFilter,
     resolveImportPath: options.resolveImportPath,
   });
 
-  // 3. IR Analysis & Optimization Passes
   const { ordered } = analyzeDependencyGraph(parsedFile);
-  runPicklistPass(parsedFile);
-  runVariantPass(parsedFile, useVariant);
+  runUnionPass(parsedFile);
+  runObjectPass(parsedFile, objectMode, (declaration, target) => {
+    declaration.hasUnverifiableType = true;
+    const message =
+      `A utility type applied to "${target}" inside "${target}" itself is not checked. ` +
+      'Move it to a type that is not part of the cycle.';
+    warnings.push(
+      createDiagnostic(
+        'warning',
+        'RECURSIVE_UTILITY',
+        message,
+        { file: sourceFile.fileName, line: declaration.line, column: declaration.column },
+        declaration.name,
+      ),
+    );
+  });
+  runVariantPass(parsedFile, options.useVariant ?? true);
 
-  const plannedImports = planImports(ordered, parsedFile, getSchemaName);
+  const plannedImports = planImports(ordered);
+  const schemas = ordered.map((declaration) =>
+    createSchemaInfo(declaration, getSchemaName(declaration.name)),
+  );
+  const nameErrors = findNameErrors(ordered, getSchemaName, sourceFile.fileName);
+  errors.unshift(...sourceErrors);
+  errors.push(...nameErrors);
 
-  // Propagate `hasOptionalTuple` from referenced local declarations (e.g. Partial<User>, Omit<User, ...>)
-  const optionalTupleNames = new Set<string>();
-  for (const decl of ordered) {
-    if (decl.hasOptionalTuple) {
-      optionalTupleNames.add(decl.name);
-      continue;
-    }
-    for (const dep of decl.dependencies) {
-      if (optionalTupleNames.has(dep) && decl.schema.node.kind === 'utility') {
-        const op = decl.schema.node.op;
-        if (op === 'partial' || op === 'required' || op === 'omit' || op === 'pick') {
-          decl.hasOptionalTuple = true;
-          optionalTupleNames.add(decl.name);
-          break;
-        }
-      }
-    }
-  }
-
-  const schemas: GeneratedSchemaInfo[] = ordered.map((decl) => ({
-    sourceName: decl.name,
-    schemaName: getSchemaName(decl.name),
-    exported: decl.exported,
-    isRecursive: decl.isRecursive,
-    kind: decl.kind,
-    ...(decl.hasDefault ? { hasDefault: true } : {}),
-    ...(decl.hasUnverifiableType ? { hasUnverifiableType: true } : {}),
-    ...(decl.hasReadonly ? { hasReadonly: true } : {}),
-    ...(decl.hasOptionalTuple ? { hasOptionalTuple: true } : {}),
-  }));
-
-  const getValibotSchemasFile = (sourceImportPath: string): string =>
+  const emit = (sourceImportPath: string, mapSchemaModule?: (path: string) => string): string =>
     emitValibotFile({
-      ordered,
-      parsedFile,
+      declarations: ordered,
       plannedImports,
       sourceImportPath,
-      importStyle,
-      metadataMode,
-      keepComments,
+      importStyle: options.importStyle ?? 'namespace',
+      metadataMode: options.metadataMode ?? 'actions',
+      keepComments: options.keepComments ?? false,
       getSchemaName,
       headerComment: options.headerComment,
+      ...(mapSchemaModule ? { mapSchemaModule } : {}),
     });
 
-  const getIntegrationTestFile = (sourceImportPath: string, schemaImportPath: string): string =>
-    generateIntegrationTestFile({
-      schemas,
-      sourceImportPath,
-      schemaImportPath,
-      validationMode,
-    });
+  // These errors already break the generated file, so type errors would only repeat them
+  const isBroken = sourceErrors.length > 0 || nameErrors.length > 0;
+  if (!options.skipValidation && !isBroken) {
+    const externalSchemas = collectExternalSchemas(plannedImports, parsedFile, getSchemaName);
+    const modules = [...new Set(externalSchemas.map(({ moduleSpecifier }) => moduleSpecifier))];
+    const mapModule = (path: string) => `./__ts2v_external_${modules.indexOf(path)}__`;
+    const sourceName = getSourcePath(options.sourceFilePath).split(/[\\/]/).at(-1)!;
 
-  // 4. Optional in-memory type-equivalence verification
-  if (!skipValidation && schemas.some((s) => s.exported && !s.hasUnverifiableType)) {
-    const sourceBase = options.sourceFilePath
-      ? path.basename(options.sourceFilePath).replace(/\.(?:mts|cts|tsx|ts)$/, '')
-      : '__ts2v_source__';
-    const virtualSchemaCode = getValibotSchemasFile(`./${sourceBase}`);
-    const validationErrors = verifyTypesInMemory({
+    const diagnostics = verifyTypesInMemory({
       sourceText: options.sourceText,
-      schemaCode: virtualSchemaCode,
+      schemaCode: emit(`./${stripExtension(sourceName)}`, mapModule),
       sourceFilePath: options.sourceFilePath,
       tsconfigPath: options.tsconfigPath,
       schemas,
       validationMode,
       exactOptionalPropertyTypes,
+      externalSchemas: externalSchemas.map((schema) => ({
+        ...schema,
+        moduleSpecifier: mapModule(schema.moduleSpecifier),
+      })),
+      locations: new Map(ordered.map((declaration) => [declaration.name, declaration])),
     });
-    errors.push(...validationErrors);
+    for (const diagnostic of diagnostics) {
+      (diagnostic.level === 'error' ? errors : warnings).push(diagnostic);
+    }
   }
 
   return {
-    getValibotSchemasFile,
-    getIntegrationTestFile,
+    getValibotSchemasFile: (sourceImportPath) => emit(sourceImportPath),
+    getIntegrationTestFile: (sourceImportPath, schemaImportPath) =>
+      generateIntegrationTestFile({ schemas, sourceImportPath, schemaImportPath, validationMode }),
     schemas,
     errors,
     warnings,
   };
+}
+
+function createSchemaInfo(declaration: ParsedDeclaration, schemaName: string): GeneratedSchemaInfo {
+  const { name, exportName } = declaration;
+  return {
+    sourceName: name,
+    schemaName,
+    exported: exportName !== undefined,
+    isRecursive: declaration.isRecursive,
+    kind: declaration.kind,
+    ...(exportName && exportName !== name ? { exportName } : {}),
+    ...(declaration.hasDefault ? { hasDefault: true } : {}),
+    ...(declaration.hasUnverifiableType ? { hasUnverifiableType: true } : {}),
+    ...(declaration.hasReadonly ? { hasReadonly: true } : {}),
+    ...(declaration.isNarrowed ? { isNarrowed: true } : {}),
+  };
+}
+
+/** Report schema names that would make the generated file invalid. */
+function findNameErrors(
+  declarations: ParsedDeclaration[],
+  getSchemaName: (identifier: string) => string,
+  file: string,
+): Diagnostic[] {
+  const errors: Diagnostic[] = [];
+  const owners = new Map<string, string>();
+
+  for (const { name, line, column } of declarations) {
+    const schemaName = getSchemaName(name);
+    const owner = owners.get(schemaName);
+    owners.set(schemaName, owner ?? name);
+
+    let error: [code: string, message: string] | undefined;
+    if (!isValidIdentifier(schemaName)) {
+      error = ['INVALID_SCHEMA_NAME', `"${schemaName}" is not a valid variable name.`];
+    } else if (owner) {
+      const message =
+        `"${owner}" and "${name}" would both generate "${schemaName}". ` +
+        'Rename one of them, or set getSchemaName.';
+      error = ['DUPLICATE_SCHEMA_NAME', message];
+    }
+    if (error) errors.push(createDiagnostic('error', ...error, { file, line, column }, name));
+  }
+  return errors;
+}
+
+function collectExternalSchemas(
+  plannedImports: PlannedImports,
+  parsedFile: ParsedFile,
+  getSchemaName: (identifier: string) => string,
+): ExternalSchema[] {
+  const schemas = new Map<string, ExternalSchema>();
+  for (const reference of plannedImports.externalSchemas) {
+    const info = [...parsedFile.externalImports.values()].find(
+      ({ importedName, resolvedSchemaModule }) =>
+        importedName === reference.targetName && resolvedSchemaModule === reference.externalModule,
+    )!;
+    schemas.set(getReferenceKey(reference), {
+      moduleSpecifier: reference.externalModule!,
+      schemaName: getSchemaName(reference.targetName),
+      sourceModule: info.moduleSpecifier,
+      typeName: info.importedName,
+      isObject: info.isObject,
+    });
+  }
+  return [...schemas.values()];
 }

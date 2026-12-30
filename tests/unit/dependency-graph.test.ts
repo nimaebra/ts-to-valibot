@@ -6,7 +6,7 @@ function makeDecl(name: string, deps: string[]): ParsedDeclaration {
   return {
     name,
     kind: 'type',
-    exported: true,
+    exportName: name,
     schema:
       deps.length === 1
         ? createAnnotated({ kind: 'ref', targetName: deps[0]! })
@@ -24,6 +24,7 @@ function makeDecl(name: string, deps: string[]): ParsedDeclaration {
     hasUnverifiableType: false,
     hasDefault: false,
     hasReadonly: false,
+    isNarrowed: false,
     dependencies: new Set(deps),
   };
 }

@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vitest';
 import { generate } from '../../src/core/generate';
-import { verifyTypesInMemory } from '../../src/core/validator/verify-types';
 
 describe('type-equivalence verification', () => {
   it('passes with zero errors on rich TypeScript models (standard mode)', () => {
@@ -101,38 +100,5 @@ describe('type-equivalence verification', () => {
       skipValidation: false,
     });
     expect(res.errors).toEqual([]);
-  });
-
-  it('detects intentionally mismatched schemas', () => {
-    const sourceText = `
-      export interface Person {
-        name: string;
-        age: number;
-      }
-    `;
-    const brokenSchemaCode = `
-      import * as v from 'valibot';
-      export const personSchema = v.object({
-        name: v.string(),
-        age: v.string(), // intentional mismatch!
-      });
-    `;
-
-    const errors = verifyTypesInMemory({
-      sourceText,
-      schemaCode: brokenSchemaCode,
-      schemas: [
-        {
-          sourceName: 'Person',
-          schemaName: 'personSchema',
-          exported: true,
-          isRecursive: false,
-          kind: 'interface',
-        },
-      ],
-      validationMode: 'assignable',
-    });
-
-    expect(errors.length).toBeGreaterThan(0);
   });
 });

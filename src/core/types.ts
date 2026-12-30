@@ -43,7 +43,7 @@ export interface GenerateOptions {
   skipValidation?: boolean;
   /** How strictly type-equivalence is checked */
   validationMode?: ValidationMode;
-  /** Format generated code with built-in formatter (CLI also supports Prettier when available) */
+  /** CLI only: format generated files with Prettier when it is installed */
   format?: boolean;
   /** Header comment emitted at the top of generated files, or false to disable */
   headerComment?: string | false;
@@ -76,8 +76,10 @@ export interface GeneratedSchemaInfo {
   hasUnverifiableType?: boolean;
   /** Whether the schema contains readonly actions that diverge input/output types */
   hasReadonly?: boolean;
-  /** Whether the schema contains optional tuple elements (checked one-way soundly) */
-  hasOptionalTuple?: boolean;
+  /** Whether the schema type is narrower than the source type (checked in one direction) */
+  isNarrowed?: boolean;
+  /** Name the source module exports the declaration under, when it differs from `sourceName` */
+  exportName?: string;
 }
 
 export interface GenerateResult {

@@ -2,9 +2,9 @@ import type ts from 'typescript';
 import type { Diagnostic } from './types';
 
 export interface NodeLocation {
-  file?: string;
-  line?: number;
-  column?: number;
+  file?: string | undefined;
+  line?: number | undefined;
+  column?: number | undefined;
 }
 
 export function getNodeLocation(

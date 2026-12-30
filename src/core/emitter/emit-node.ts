@@ -1,15 +1,16 @@
-import type { AnnotatedSchemaNode, ParsedDeclaration, PipeActionNode } from '../ir';
-import { formatPropertyKey, quoteString, serializeValue } from '../naming';
-import { isRegexDescriptor } from '../parser/parse-jsdoc';
+import type { AnnotatedSchemaNode, EnumRefInfo, PipeActionNode, RefNode } from '../ir';
+import { formatPropertyKey, isValidIdentifier, quoteString, serializeValue } from '../naming';
 import type { MetadataMode } from '../types';
 import type { ImportTracker } from './import-tracker';
 
 export interface EmitContext {
   tracker: ImportTracker;
-  getSchemaName: (identifier: string) => string;
+  /** Local variable that holds the referenced schema */
+  getReferenceName: (reference: RefNode) => string;
+  /** Local name of a type or enum imported from the source file */
+  getSourceName: (identifier: string) => string;
   metadataMode: MetadataMode;
   keepComments: boolean;
-  declarationMap: Map<string, ParsedDeclaration>;
 }
 
 export function emitAnnotatedNode(
@@ -81,13 +82,13 @@ function emitSchemaNode(
 
     case 'literal': {
       if (node.enumRef) {
-        return `${tracker.use('literal')}(${node.enumRef.enumName}.${node.enumRef.memberName})`;
+        return `${tracker.use('literal')}(${emitEnumMember(node.enumRef, ctx)})`;
       }
       return `${tracker.use('literal')}(${serializeValue(node.value)})`;
     }
 
     case 'enum':
-      return `${tracker.use('enum')}(${node.enumName})`;
+      return `${tracker.use('enum')}(${ctx.getSourceName(node.enumName)})`;
 
     case 'picklist': {
       const vals = node.values.map((v) => serializeValue(v)).join(', ');
@@ -95,12 +96,18 @@ function emitSchemaNode(
     }
 
     case 'ref': {
-      const schemaName = ctx.getSchemaName(node.targetName);
+      const schemaName = ctx.getReferenceName(node);
       if (node.isLazy) {
         return `${tracker.use('lazy')}(() => ${schemaName})`;
       }
       return schemaName;
     }
+
+    case 'instance':
+      return `${tracker.use('instance')}(${node.className})`;
+
+    case 'objectFrom':
+      return `${tracker.use(node.mode)}(${ctx.getReferenceName(node.source)}.entries)`;
 
     case 'array': {
       const inner = emitAnnotatedNode(node.item, ctx, indentLevel);
@@ -165,8 +172,12 @@ function emitSchemaNode(
     case 'wrapper': {
       const fn = tracker.use(node.wrapper);
       const inner = emitAnnotatedNode(node.inner, ctx, indentLevel);
-      if (node.hasDefault) {
-        return `${fn}(${inner}, ${serializeValue(node.defaultValue)})`;
+      if (node.default) {
+        const value =
+          'enumRef' in node.default
+            ? emitEnumMember(node.default.enumRef, ctx)
+            : serializeValue(node.default.value);
+        return `${fn}(${inner}, ${value})`;
       }
       return `${fn}(${inner})`;
     }
@@ -189,25 +200,14 @@ function emitObjectNode(
   indentLevel: number,
 ): string {
   const { tracker } = ctx;
-  const extendsRefs = node.extendsRefs ?? [];
-
-  // Check if all extended parents are non-recursive plain object schemas so we can spread `.entries`
-  const canSpreadAll = extendsRefs.every((refName) => {
-    const decl = ctx.declarationMap.get(refName);
-    if (!decl) return true; // external schema assumed object
-    if (decl.isRecursive) return false;
-    return decl.schema.node.kind === 'object';
-  });
-
-  const spreadRefs = canSpreadAll ? extendsRefs : [];
-  const intersectRefs = canSpreadAll ? [] : extendsRefs;
-
   const ind = '  '.repeat(indentLevel);
-  const propInd = '  '.repeat(indentLevel + 1);
+  // `objectWithRest` takes the entries as its first argument, one level deeper
+  const entryLevel = node.rest ? indentLevel + 2 : indentLevel + 1;
+  const propInd = '  '.repeat(entryLevel);
   const propLines: string[] = [];
 
-  for (const refName of spreadRefs) {
-    propLines.push(`${propInd}...${ctx.getSchemaName(refName)}.entries,`);
+  for (const reference of node.extendsRefs ?? []) {
+    propLines.push(`${propInd}...${ctx.getReferenceName(reference)}.entries,`);
   }
 
   for (const entry of node.entries) {
@@ -219,33 +219,25 @@ function emitObjectNode(
       propLines.push(commentLines.join('\n'));
     }
     const key = formatPropertyKey(entry.name);
-    const val = emitAnnotatedNode(entry.schema, ctx, indentLevel + 1);
+    const val = emitAnnotatedNode(entry.schema, ctx, entryLevel);
     propLines.push(`${propInd}${key}: ${val},`);
   }
 
-  let objectExpr: string;
-  if (node.rest) {
-    const restExpr = emitAnnotatedNode(node.rest, ctx, indentLevel);
-    if (propLines.length === 0) {
-      objectExpr = `${tracker.use('objectWithRest')}({}, ${restExpr})`;
-    } else {
-      objectExpr = `${tracker.use('objectWithRest')}(\n${propInd}{\n${propLines.join('\n')}\n${propInd}},\n${propInd}${restExpr},\n${ind})`;
-    }
-  } else {
-    const fn = tracker.use(node.mode);
-    if (propLines.length === 0) {
-      objectExpr = `${fn}({})`;
-    } else {
-      objectExpr = `${fn}({\n${propLines.join('\n')}\n${ind}})`;
-    }
+  const entries = propLines.length > 0 ? `{\n${propLines.join('\n')}\n` : '{';
+  if (!node.rest) {
+    const close = propLines.length > 0 ? `${ind}}` : '}';
+    return `${tracker.use(node.mode)}(${entries}${close})`;
   }
+  const argInd = '  '.repeat(indentLevel + 1);
+  const rest = emitAnnotatedNode(node.rest, ctx, indentLevel + 1);
+  return `${tracker.use('objectWithRest')}(\n${argInd}${entries}${argInd}},\n${argInd}${rest},\n${ind})`;
+}
 
-  if (intersectRefs.length > 0) {
-    const parts = [...intersectRefs.map((r) => ctx.getSchemaName(r)), objectExpr];
-    return `${tracker.use('intersect')}([${parts.join(', ')}])`;
-  }
-
-  return objectExpr;
+function emitEnumMember({ enumName, memberName }: EnumRefInfo, ctx: EmitContext): string {
+  const name = ctx.getSourceName(enumName);
+  return isValidIdentifier(memberName)
+    ? `${name}.${memberName}`
+    : `${name}[${quoteString(memberName)}]`;
 }
 
 function emitAction(
@@ -259,7 +251,7 @@ function emitAction(
     const checkFn = tracker.use('check');
     const isPrimitiveArray =
       baseNode.kind === 'array' &&
-      (baseNode.item.node.kind === 'primitive' || baseNode.item.node.kind === 'literal');
+      ['primitive', 'literal', 'picklist', 'enum'].includes(baseNode.item.node.kind);
     const predicate = isPrimitiveArray
       ? '(items) => new Set(items).size === items.length'
       : '(items) => new Set(items.map((item) => JSON.stringify(item))).size === items.length';
@@ -274,12 +266,7 @@ function emitAction(
   }
 
   if (action.kind === 'regex') {
-    const raw = action.args?.[0];
-    let regexLiteral = '/.*/';
-    if (isRegexDescriptor(raw)) {
-      const escapedSource = raw.source.replace(/(?<!\\)\//g, '\\/');
-      regexLiteral = `/${escapedSource}/${raw.flags}`;
-    }
+    const regexLiteral = String(action.args?.[0]);
     if (action.message) {
       return `${tracker.use('regex')}(${regexLiteral}, ${quoteString(action.message)})`;
     }

@@ -4,17 +4,16 @@
  *  - `User` -> `userSchema`
  *  - `HTTPRequest` -> `httpRequestSchema`
  *  - `ID` -> `idSchema`
- *  - `APIv2Response` -> `apIv2ResponseSchema`
  *  - `user_profile` -> `userProfileSchema`
  */
 export function defaultGetSchemaName(identifier: string): string {
-  const cleaned = identifier.replace(/^_+|_+$/g, '');
+  const cleaned = identifier.replaceAll(/^_+|_+$/g, '');
   if (!cleaned) return 'schema';
 
   // Handle snake_case / kebab-case segments and PascalCase / acronym transitions
   const words = cleaned
-    .replace(/([A-Z]+)([A-Z][a-z])/g, '$1_$2')
-    .replace(/([a-z0-9])([A-Z])/g, '$1_$2')
+    .replaceAll(/([A-Z]+)([A-Z][a-z])/g, '$1_$2')
+    .replaceAll(/([a-z0-9])([A-Z])/g, '$1_$2')
     .split(/[_-]+/)
     .filter(Boolean);
 
@@ -31,21 +30,30 @@ export function defaultGetSchemaName(identifier: string): string {
   return `${camel}Schema`;
 }
 
-const VALID_JS_IDENT = /^[A-Za-z_$][A-Za-z0-9_$]*$/;
+const VALID_JS_IDENT = /^[\p{ID_Start}_$][\p{ID_Continue}$]*$/u;
+
+export function isValidIdentifier(name: string): boolean {
+  return VALID_JS_IDENT.test(name);
+}
 
 export function formatPropertyKey(key: string): string {
+  // A plain `__proto__` key would set the prototype instead of defining a property
+  if (key === '__proto__') return "['__proto__']";
   if (VALID_JS_IDENT.test(key)) return key;
   return quoteString(key);
 }
 
 export function quoteString(value: string): string {
   const escaped = value
-    .replace(/\\/g, '\\\\')
-    .replace(/'/g, "\\'")
-    .replace(/\r/g, '\\r')
-    .replace(/\n/g, '\\n')
-    .replace(/\u2028/g, '\\u2028')
-    .replace(/\u2029/g, '\\u2029');
+    .replaceAll('\\', '\\\\')
+    .replaceAll("'", "\\'")
+    .replaceAll('\r', '\\r')
+    .replaceAll('\n', '\\n')
+    .replaceAll('\t', '\\t')
+    .replaceAll(
+      /[\p{Cc}\u2028\u2029]/gu,
+      (char) => `\\u${char.charCodeAt(0).toString(16).padStart(4, '0')}`,
+    );
   return `'${escaped}'`;
 }
 
@@ -57,13 +65,14 @@ export function serializeValue(value: unknown): string {
     if (Number.isNaN(value)) return 'Number.NaN';
     if (value === Number.POSITIVE_INFINITY) return 'Number.POSITIVE_INFINITY';
     if (value === Number.NEGATIVE_INFINITY) return 'Number.NEGATIVE_INFINITY';
-    return String(value);
+    return Object.is(value, -0) ? '-0' : String(value);
   }
   if (typeof value === 'boolean') return value ? 'true' : 'false';
   if (typeof value === 'bigint') return `${value}n`;
   if (Array.isArray(value)) {
     return `[${value.map((item) => serializeValue(item)).join(', ')}]`;
   }
+  if (value instanceof Date) return `new Date('${value.toISOString()}')`;
   if (typeof value === 'object') {
     const entries = Object.entries(value as Record<string, unknown>).map(
       ([k, v]) => `${formatPropertyKey(k)}: ${serializeValue(v)}`,

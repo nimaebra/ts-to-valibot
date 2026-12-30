@@ -107,7 +107,7 @@ describe('parse-type & codegen coverage', () => {
   it('emits warnings on unsupported constructs and errors when unsupportedFallback is error', () => {
     const sourceText = `
       export type Dynamic<T> = T extends string ? number : boolean;
-      export type Mapped = { [K in 'a' | 'b']: number };
+      export type Slug = \`post-\${string}\`;
     `;
 
     const warnRes = generate({ sourceText, skipValidation: true });

@@ -6,7 +6,7 @@ function parseFirstPropertyJSDoc(source: string) {
   const sf = ts.createSourceFile('test.ts', source, ts.ScriptTarget.ES2022, true);
   const iface = sf.statements.find(ts.isInterfaceDeclaration)!;
   const member = iface.members[0]!;
-  return parseJSDoc(member, sf);
+  return parseJSDoc(member);
 }
 
 describe('parseJSDoc', () => {
@@ -53,7 +53,7 @@ describe('parseJSDoc', () => {
       { kind: 'maxLength', args: [32] },
       {
         kind: 'regex',
-        args: [{ __regex: true, source: '^[a-z0-9_]+$', flags: 'i' }],
+        args: [/^[a-z0-9_]+$/i],
         message: 'Invalid handle',
       },
       { kind: 'email', message: 'Bad email' },
@@ -132,8 +132,7 @@ describe('parseJSDoc', () => {
       examples: [['alpha', 'beta']],
       deprecated: true,
     });
-    expect(doc.hasDefault).toBe(true);
-    expect(doc.defaultValue).toEqual(['general']);
+    expect(doc.defaultText).toBe('["general"]');
     expect(doc.objectModeOverride).toBe('strictObject');
   });
 });
