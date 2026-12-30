@@ -2,6 +2,7 @@ import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { generate } from '../../src/core/generate';
 import type { GenerateOptions } from '../../src/core/types';
+import { createProject } from '../helpers/project';
 import { accepts, generateModule } from '../helpers/schemas';
 
 function emit(sourceText: string, options: Partial<GenerateOptions> = {}): string {
@@ -124,6 +125,14 @@ describe('generate options', () => {
       generate({ sourceText: 'export type A = 1;', tsconfigPath });
     expect(run('missing.json')).toThrow('tsconfig file not found');
     expect(run('README.md')).toThrow('Could not read');
+  });
+
+  it('throws when the closest tsconfig is invalid', () => {
+    const { directory } = createProject({ 'tsconfig.json': '{ "compilerOptions": ' });
+    const sourceFilePath = path.join(directory, 'model.ts');
+    expect(() => generate({ sourceText: 'export type A = 1;', sourceFilePath })).toThrow(
+      'Could not read',
+    );
   });
 });
 

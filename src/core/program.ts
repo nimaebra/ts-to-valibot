@@ -52,6 +52,8 @@ export function loadProjectOptions(
 
   const defaults: ts.CompilerOptions = { target: ts.ScriptTarget.ES2022 };
   if (!configPath) return defaults;
+  // TypeScript fails on backslashes when it reports a problem in the file
+  configPath = normalizePath(configPath);
 
   const result = ts.readConfigFile(configPath, (file) => ts.sys.readFile(file));
   if (result.error) {
