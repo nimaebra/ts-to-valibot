@@ -1,7 +1,8 @@
 node_modules/
-.pnpm-store/
 dist/
 coverage/
 *.log
+*.tgz
+*.tsbuildinfo
 .DS_Store
 .env*

@@ -1,15 +1,33 @@
 {
   "name": "ts-to-valibot",
   "version": "0.1.0",
-  "description": "Generate clean, strictly typed, tree-shakeable Valibot v1 runtime schemas from TypeScript types, interfaces, and enums.",
-  "type": "module",
+  "description": "Generate Valibot v1 schemas from TypeScript types, interfaces, and enums.",
+  "keywords": [
+    "valibot",
+    "typescript",
+    "schema",
+    "validation",
+    "generator",
+    "codegen",
+    "cli",
+    "ts-to-zod",
+    "jsdoc"
+  ],
+  "homepage": "https://github.com/nimaebra/ts-to-valibot#readme",
+  "bugs": {
+    "url": "https://github.com/nimaebra/ts-to-valibot/issues"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/nimaebra/ts-to-valibot.git"
+  },
   "license": "MIT",
-  "engines": {
-    "node": ">=20"
+  "author": "Nima Ebrazeh",
+  "publishConfig": {
+    "access": "public"
   },
-  "bin": {
-    "ts-to-valibot": "./dist/cli.js"
-  },
+  "type": "module",
+  "sideEffects": false,
   "main": "./dist/index.cjs",
   "module": "./dist/index.js",
   "types": "./dist/index.d.ts",
@@ -23,28 +41,54 @@
         "types": "./dist/index.d.cts",
         "default": "./dist/index.cjs"
       }
-    }
+    },
+    "./package.json": "./package.json"
   },
-  "files": ["dist", "README.md", "LICENSE"],
+  "bin": {
+    "ts-to-valibot": "dist/cli.js"
+  },
+  "files": [
+    "dist"
+  ],
+  "engines": {
+    "node": "^22.18.0 || >=24.0.0"
+  },
+  "packageManager": "pnpm@11.29.1",
   "scripts": {
     "build": "tsdown",
     "dev": "tsdown --watch",
-    "test": "vitest",
-    "test:run": "vitest run",
+    "test": "pnpm build && vitest run",
+    "test:unit": "vitest run --exclude 'tests/cli/**'",
+    "test:watch": "vitest",
+    "test:coverage": "pnpm build && vitest run --coverage",
     "typecheck": "tsc --noEmit",
-    "lint": "biome check .",
-    "lint:fix": "biome check --write .",
-    "prepublishOnly": "pnpm typecheck && pnpm lint && pnpm build && pnpm test:run"
+    "lint": "eslint .",
+    "lint:fix": "eslint . --fix",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
+    "knip": "knip",
+    "commitlint": "commitlint",
+    "examples": "node scripts/examples.ts",
+    "examples:check": "node scripts/examples.ts --check",
+    "check:exports": "publint --strict && attw --pack .",
+    "smoke:pack": "node scripts/smoke-pack.ts",
+    "security:audit": "pnpm audit --audit-level=moderate",
+    "check": "pnpm format:check && pnpm lint && pnpm typecheck && pnpm knip && pnpm test:coverage && pnpm examples:check && pnpm check:exports",
+    "changeset": "changeset",
+    "version-packages": "changeset version",
+    "release:publish": "changeset publish",
+    "prepare": "husky",
+    "prepublishOnly": "pnpm check"
   },
   "dependencies": {
-    "cac": "^6.7.14",
-    "chokidar": "^4.0.3",
-    "jiti": "^2.4.2",
-    "typescript": "^5.8.2"
+    "cac": "^7.1.1",
+    "chokidar": "^6.0.1",
+    "jiti": "^2.7.0",
+    "typescript": "^5.8.2 || ^6.0.0"
   },
   "peerDependencies": {
-    "prettier": ">=3.0.0",
-    "valibot": ">=1.0.0"
+    "prettier": "^3.0.0",
+    "valibot": "^1.0.0"
   },
   "peerDependenciesMeta": {
     "prettier": {
@@ -55,12 +99,28 @@
     }
   },
   "devDependencies": {
-    "@biomejs/biome": "^1.9.4",
-    "@types/node": "^22.13.10",
-    "@valibot/to-json-schema": "^1.0.0",
-    "prettier": "^3.5.3",
-    "tsdown": "^0.10.2",
-    "valibot": "^1.0.0",
-    "vitest": "^3.0.9"
+    "@arethetypeswrong/cli": "^0.18.6",
+    "@changesets/cli": "^3.2.0",
+    "@commitlint/cli": "^21.3.0",
+    "@commitlint/config-conventional": "^21.3.0",
+    "@commitlint/types": "^21.3.0",
+    "@eslint/js": "^10.0.1",
+    "@types/node": "^24.19.5",
+    "@valibot/to-json-schema": "^1.8.1",
+    "@vitest/coverage-v8": "^5.1.2",
+    "@vitest/eslint-plugin": "^1.6.29",
+    "eslint": "^10.17.0",
+    "eslint-config-prettier": "^10.2.0",
+    "eslint-plugin-unicorn": "^81.0.2",
+    "globals": "^17.15.1",
+    "husky": "^9.1.7",
+    "knip": "^6.58.0",
+    "lint-staged": "^16.4.0",
+    "prettier": "^3.10.3",
+    "publint": "^0.3.25",
+    "tsdown": "^0.23.12",
+    "typescript-eslint": "^8.77.0",
+    "valibot": "^1.6.0",
+    "vitest": "^5.1.2"
   }
 }

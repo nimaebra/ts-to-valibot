@@ -6,15 +6,20 @@ export default defineConfig([
     format: ['esm', 'cjs'],
     dts: true,
     clean: true,
-    target: 'node20',
+    target: 'node22',
     platform: 'node',
+    outExtensions: ({ format }) => ({
+      js: format === 'cjs' ? '.cjs' : '.js',
+      dts: format === 'cjs' ? '.d.cts' : '.d.ts',
+    }),
   },
   {
     entry: { cli: 'src/cli/index.ts' },
     format: ['esm'],
     dts: false,
     clean: false,
-    target: 'node20',
+    target: 'node22',
     platform: 'node',
+    outExtensions: () => ({ js: '.js' }),
   },
 ]);
