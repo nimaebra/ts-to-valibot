@@ -1,45 +1,46 @@
 import path from 'node:path';
 import type { Diagnostic } from '../core/types';
 
-export function formatDiagnostic(diag: Diagnostic, cwd = process.cwd()): string {
-  const tag = diag.level === 'error' ? 'ERROR' : 'WARN';
-  const locParts: string[] = [];
-  if (diag.file) {
-    locParts.push(path.relative(cwd, diag.file) || diag.file);
-    if (diag.line !== undefined) {
-      locParts.push(String(diag.line));
-      if (diag.column !== undefined) {
-        locParts.push(String(diag.column));
-      }
-    }
-  }
-  const location = locParts.length > 0 ? ` (${locParts.join(':')})` : '';
-  const sym = diag.symbol ? ` [${diag.symbol}]` : '';
-  return `[${tag}] ${diag.code}${sym}${location}: ${diag.message}`;
+export function formatDiagnostic(diagnostic: Diagnostic, cwd = process.cwd()): string {
+  const { level, code, message, file, line, column, symbol } = diagnostic;
+  const tag = level === 'error' ? 'ERROR' : 'WARN';
+  const name = symbol ? ` [${symbol}]` : '';
+  const location = file
+    ? ` (${[path.relative(cwd, file), line, column].filter((part) => part !== undefined).join(':')})`
+    : '';
+  return `[${tag}] ${code}${name}${location}: ${message}`;
 }
 
-export function reportEntryResult(params: {
+export function reportError(error: unknown): void {
+  console.error(`Error: ${error instanceof Error ? error.message : String(error)}`);
+}
+
+export interface EntryReport {
   input: string;
   output: string;
   schemaCount: number;
   warnings: Diagnostic[];
   errors: Diagnostic[];
   durationMs: number;
-  cwd?: string;
-}): void {
-  const cwd = params.cwd ?? process.cwd();
-  const relIn = path.relative(cwd, params.input) || params.input;
-  const relOut = path.relative(cwd, params.output) || params.output;
+  isWritten: boolean;
+  cwd: string;
+}
 
-  for (const w of params.warnings) {
-    console.warn(formatDiagnostic(w, cwd));
-  }
-  for (const e of params.errors) {
-    console.error(formatDiagnostic(e, cwd));
-  }
+export function reportEntryResult(report: EntryReport): void {
+  const { cwd, errors, warnings } = report;
+  for (const warning of warnings) console.warn(formatDiagnostic(warning, cwd));
+  for (const error of errors) console.error(formatDiagnostic(error, cwd));
 
-  const status = params.errors.length > 0 ? 'failed' : 'generated';
+  const input = path.relative(cwd, report.input);
+  const output = path.relative(cwd, report.output);
+  if (!report.isWritten) {
+    console.error(
+      `ts-to-valibot: ${input} has ${errors.length} error(s), so ${output} was not written`,
+    );
+    return;
+  }
+  const suffix = errors.length > 0 ? ` with ${errors.length} error(s)` : '';
   console.log(
-    `ts-to-valibot: ${status} ${params.schemaCount} schema(s) from ${relIn} -> ${relOut} (${params.durationMs}ms)`,
+    `ts-to-valibot: generated ${report.schemaCount} schema(s) from ${input} -> ${output}${suffix} (${report.durationMs}ms)`,
   );
 }

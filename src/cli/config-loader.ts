@@ -1,84 +1,69 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { createJiti } from 'jiti';
 import type { ConfigEntry, TsToValibotConfig } from '../core/types';
+import { getImportSpecifier, getModuleKey } from './paths';
 
-const CONFIG_FILENAMES = [
-  'ts-to-valibot.config.ts',
-  'ts-to-valibot.config.mts',
-  'ts-to-valibot.config.js',
-  'ts-to-valibot.config.mjs',
-  'ts-to-valibot.config.cjs',
-];
+const CONFIG_FILENAMES = ['ts', 'mts', 'js', 'mjs', 'cjs'].map(
+  (extension) => `ts-to-valibot.config.${extension}`,
+);
 
+/** Find an explicitly named config file, or the default one in `cwd`. */
 export function findConfigFile(cwd: string, explicitPath?: string): string | undefined {
-  if (explicitPath) {
-    const resolved = path.resolve(cwd, explicitPath);
-    if (fs.existsSync(resolved) && fs.statSync(resolved).isFile()) {
-      return resolved;
-    }
-    return undefined;
-  }
-  for (const name of CONFIG_FILENAMES) {
-    const candidate = path.join(cwd, name);
-    if (fs.existsSync(candidate)) {
-      return candidate;
-    }
-  }
-  return undefined;
+  const candidates = explicitPath ? [explicitPath] : CONFIG_FILENAMES;
+  return candidates
+    .map((candidate) => path.resolve(cwd, candidate))
+    .find((candidate) => fs.statSync(candidate, { throwIfNoEntry: false })?.isFile());
 }
 
 export async function loadConfig(configPath: string): Promise<ConfigEntry[]> {
-  const jiti = createJiti(import.meta.url, { interopDefault: true });
-  const loaded = await jiti.import<TsToValibotConfig | { default?: TsToValibotConfig }>(configPath);
-  const raw =
-    loaded && typeof loaded === 'object' && 'default' in loaded && loaded.default !== undefined
-      ? loaded.default
-      : (loaded as TsToValibotConfig);
+  // Lets a config import `defineConfig` when the CLI runs through npx without being installed
+  const packageEntry = fileURLToPath(new URL('index.js', import.meta.url));
+  const jiti = createJiti(import.meta.url, {
+    moduleCache: false,
+    ...(fs.existsSync(packageEntry) ? { alias: { 'ts-to-valibot': packageEntry } } : {}),
+  });
 
-  if (!raw) {
-    throw new Error(`Config file ${configPath} did not export a default configuration.`);
+  const config = await jiti.import<TsToValibotConfig | undefined>(configPath, { default: true });
+  const entries = Array.isArray(config) ? config : [config];
+
+  for (const [index, entry] of entries.entries()) {
+    if (typeof entry?.input !== 'string' || typeof entry.output !== 'string') {
+      const position = Array.isArray(config) ? ` (entry ${index + 1})` : '';
+      throw new Error(
+        `${configPath}${position} must export a config with "input" and "output" paths.`,
+      );
+    }
   }
-
-  return Array.isArray(raw) ? raw : [raw];
+  return entries as ConfigEntry[];
 }
 
 /**
- * Compute a cross-entry `resolveImportPath` function so batch config entries that
- * import from each other automatically emit relative schema imports.
+ * Create a `resolveImportPath` function that links config entries importing each other,
+ * so the generated files import each other's schemas.
  */
 export function buildCrossEntryResolver(
   entries: ConfigEntry[],
   cwd: string,
+  usesExplicitExtensions: (outputPath: string, entry: ConfigEntry) => boolean = () => false,
 ): (importPath: string, fromFile: string) => string | undefined {
-  const inputToOutput = new Map<string, string>();
-  for (const entry of entries) {
-    const absInput = normalizeStripExt(path.resolve(cwd, entry.input));
-    const absOutput = path.resolve(cwd, entry.output);
-    inputToOutput.set(absInput, absOutput);
-  }
+  const entriesByInput = new Map(
+    entries.map((entry) => [getModuleKey(path.resolve(cwd, entry.input)), entry]),
+  );
 
-  return (importPath: string, fromFile: string): string | undefined => {
+  return (importPath, fromFile) => {
     if (!importPath.startsWith('.')) return undefined;
-    const fromDir = path.dirname(path.resolve(fromFile));
-    const targetNoExt = normalizeStripExt(path.resolve(fromDir, importPath));
-    const targetOutput = inputToOutput.get(targetNoExt);
-    if (!targetOutput) return undefined;
+    const importedFile = path.resolve(path.dirname(fromFile), importPath);
+    const target = entriesByInput.get(getModuleKey(importedFile));
+    const source = entriesByInput.get(getModuleKey(path.resolve(fromFile)));
+    if (!target || !source) return undefined;
 
-    // Find the generated output directory for `fromFile`
-    const fromOutput = inputToOutput.get(normalizeStripExt(path.resolve(fromFile)));
-    const outDir = fromOutput ? path.dirname(fromOutput) : fromDir;
-
-    let rel = path.relative(outDir, targetOutput).replace(/\\/g, '/');
-    rel = rel.replace(/\.(?:mts|cts|tsx|ts|js|mjs|cjs)$/, '');
-    if (!rel.startsWith('.')) rel = `./${rel}`;
-    return rel;
+    const sourceOutput = path.resolve(cwd, source.output);
+    return getImportSpecifier(
+      sourceOutput,
+      path.resolve(cwd, target.output),
+      usesExplicitExtensions(sourceOutput, source),
+    );
   };
-}
-
-function normalizeStripExt(filePath: string): string {
-  return filePath
-    .replace(/\\/g, '/')
-    .replace(/\.(?:mts|cts|tsx|ts|js|mjs|cjs)$/, '')
-    .replace(/\/index$/, '');
 }
