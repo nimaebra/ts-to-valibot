@@ -30,6 +30,7 @@ A tag that doesn't fit the type (`@minimum` on a string) or has an invalid value
 | `@integer`, `@int`                       | `number`                 | `v.integer()`                      |
 | `@minLength`, `@maxLength`               | `string`, arrays         | `v.minLength(n)`, `v.maxLength(n)` |
 | `@minItems`, `@maxItems`                 | `string`, arrays         | `v.minLength(n)`, `v.maxLength(n)` |
+| `@minItems`, `@maxItems`                 | `Set`, `Map`             | `v.minSize(n)`, `v.maxSize(n)`     |
 | `@uniqueItems`                           | arrays                   | `v.check(...)`                     |
 | `@pattern`                               | `string`                 | `v.regex(...)`                     |
 | `@format`                                | `string`                 | See below                          |
@@ -37,6 +38,8 @@ A tag that doesn't fit the type (`@minimum` on a string) or has an invalid value
 For `Date`, write an ISO date: `@minimum 2020-01-01`.
 
 `@pattern` accepts `/regex/flags` or a bare expression without spaces. The `g` and `y` flags are removed, because they make repeated checks unreliable.
+
+Lengths must be whole numbers, and `@multipleOf` must be positive. `@minLength` and `@maxLength` also work on `Set` and `Map`.
 
 `@uniqueItems` compares objects by their JSON value, so items that are objects can't contain a `bigint`.
 
@@ -48,6 +51,9 @@ For `Date`, write an ISO date: `@minimum 2020-01-01`.
 | `url`, `uri`                                          | `v.url()`                                              |
 | `ip`, `ipv4`, `ipv6`, `mac`                           | The action with the same name                          |
 | `emoji`, `decimal`, `hexadecimal`, `digits`, `base64` | The action with the same name                          |
+| `rfcEmail`, `slug`, `creditCard`, `bic`, `imei`       | The action with the same name                          |
+| `mac48`, `mac64`, `octal`                             | The action with the same name                          |
+| `isoTimeSecond`, `isoWeek`                            | The action with the same name                          |
 | `hexcolor`                                            | `v.hexColor()`                                         |
 | `date`, `isoDate`                                     | `v.isoDate()`                                          |
 | `time`, `isoTime`                                     | `v.isoTime()`                                          |

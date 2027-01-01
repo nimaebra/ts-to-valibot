@@ -10,7 +10,9 @@ import { type ParseContext, warn } from './context';
 import { type ParsedJSDoc, parseIsoDate, parseLiteralValue, stripQuotes } from './parse-jsdoc';
 
 type ValueCategory =
-  'string' | 'number' | 'bigint' | 'boolean' | 'date' | 'array' | 'any' | 'other';
+  'string' | 'number' | 'bigint' | 'boolean' | 'date' | 'array' | 'collection' | 'any' | 'other';
+
+const COLLECTIONS = new Set(['Set', 'ReadonlySet', 'Map', 'ReadonlyMap']);
 
 const TAG_NAMES: Partial<Record<PipeActionKind, string>> = {
   minValue: '@minimum',
@@ -38,7 +40,7 @@ function getSupportedCategories(kind: PipeActionKind): ValueCategory[] {
       return ['number'];
     case 'minLength':
     case 'maxLength':
-      return ['string', 'array'];
+      return ['string', 'array', 'collection'];
     case 'uniqueItems':
       return ['array'];
     default:
@@ -56,7 +58,7 @@ export function applyJSDoc(
 ): void {
   for (const problem of jsdoc.problems) warn(ctx, node, problem.code, problem.message);
 
-  const category = categorize(type, ctx.checker);
+  const category = categorize(type, ctx);
   for (const action of jsdoc.actions) {
     const converted = convertAction(action, category);
     if (converted) {
@@ -94,6 +96,9 @@ function convertAction(
     return Number.isNaN(date.getTime()) ? undefined : { ...action, args: [date] };
   }
   if (typeof value !== 'number') return undefined;
+  if (category === 'collection') {
+    return { ...action, kind: action.kind === 'minLength' ? 'minSize' : 'maxSize' };
+  }
   if (category === 'bigint') {
     return Number.isInteger(value) ? { ...action, args: [BigInt(value)] } : undefined;
   }
@@ -131,7 +136,7 @@ function convertDefault(text: string, type: ts.Type, ctx: ParseContext): Default
   if (enumRef) return { enumRef };
 
   const value = parseLiteralValue(text);
-  switch (categorize(type, ctx.checker)) {
+  switch (categorize(type, ctx)) {
     case 'string': {
       const string = typeof value === 'string' ? value : stripQuotes(text);
       const literals = getLiteralValues(type);
@@ -154,6 +159,8 @@ function convertDefault(text: string, type: ts.Type, ctx: ParseContext): Default
     }
     case 'array':
       return Array.isArray(value) ? { value } : undefined;
+    case 'collection':
+      return undefined;
     case 'any':
       return { value };
     case 'other':
@@ -204,26 +211,31 @@ function getLiteralValues(type: ts.Type): Set<unknown> | undefined {
 }
 
 /** Classify a type for tag compatibility, ignoring null and undefined. */
-function categorize(type: ts.Type, checker: ts.TypeChecker): ValueCategory {
+function categorize(type: ts.Type, ctx: ParseContext): ValueCategory {
   const parts = (type.isUnion() ? type.types : [type]).filter(
     (part) => !(part.flags & (ts.TypeFlags.Null | ts.TypeFlags.Undefined)),
   );
-  const categories = new Set(parts.map((part) => categorizePart(part, checker)));
+  const categories = new Set(parts.map((part) => categorizePart(part, ctx)));
   return categories.size === 1 ? [...categories][0]! : 'other';
 }
 
-function categorizePart(type: ts.Type, checker: ts.TypeChecker): ValueCategory {
+function categorizePart(type: ts.Type, ctx: ParseContext): ValueCategory {
   if (type.flags & ts.TypeFlags.Any) return 'any';
   if (type.flags & ts.TypeFlags.StringLike) return 'string';
   if (type.flags & ts.TypeFlags.NumberLike) return 'number';
   if (type.flags & ts.TypeFlags.BigIntLike) return 'bigint';
   if (type.flags & ts.TypeFlags.BooleanLike) return 'boolean';
-  if (checker.isArrayType(type) || checker.isTupleType(type)) return 'array';
-  if (type.getSymbol()?.getName() === 'Date') return 'date';
+  if (ctx.checker.isArrayType(type) || ctx.checker.isTupleType(type)) return 'array';
+  const symbol = type.getSymbol();
+  if (symbol?.declarations?.some((node) => ctx.isGlobalTypesFile(node.getSourceFile()))) {
+    const name = symbol.getName();
+    if (name === 'Date') return 'date';
+    if (COLLECTIONS.has(name)) return 'collection';
+  }
   // Branded primitives such as `string & { __brand: 'Id' }`
   if (type.isIntersection()) {
     const primitives = type.types
-      .map((part) => categorizePart(part, checker))
+      .map((part) => categorizePart(part, ctx))
       .filter((category) => category !== 'other');
     return primitives.length === 1 ? primitives[0]! : 'other';
   }
