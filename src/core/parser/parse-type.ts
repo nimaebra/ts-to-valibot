@@ -20,7 +20,6 @@ import {
   createObject,
   createOptionalTupleItem,
   createProperty,
-  createTemplateLiteralSchema,
   createUnion,
   warnCallSignature,
   warnSymbolKey,
@@ -56,7 +55,6 @@ export function parseTypeNode(typeNode: ts.TypeNode, ctx: ParseContext): Annotat
   }
 
   if (ts.isParenthesizedTypeNode(typeNode)) return parseTypeNode(typeNode.type, ctx);
-  if (ts.isTemplateLiteralTypeNode(typeNode)) return createTemplateLiteralSchema(ctx, typeNode);
   if (ts.isFunctionTypeNode(typeNode) || ts.isConstructorTypeNode(typeNode)) {
     return createFunctionSchema(ctx, typeNode);
   }
@@ -74,7 +72,7 @@ export function parseTypeNode(typeNode: ts.TypeNode, ctx: ParseContext): Annotat
   if (ts.isIntersectionTypeNode(typeNode)) return parseIntersection(typeNode, ctx);
   if (ts.isTypeReferenceNode(typeNode)) return parseTypeReference(typeNode, ctx);
 
-  // Literals, keyof, typeof, indexed access, mapped, conditional, and import types
+  // Literals, template literals, keyof, typeof, indexed access, mapped, conditional, and import types
   return resolveWithChecker(typeNode, ctx);
 }
 

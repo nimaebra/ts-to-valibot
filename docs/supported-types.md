@@ -13,6 +13,7 @@ Everything in the first two tables is checked against the source type after gene
 | `const enum Role`                                | `v.picklist([...])`                                        |
 | `Date`, `File`, `Blob`                           | `v.date()`, `v.file()`, `v.blob()`                         |
 | `URL`, `RegExp`, `Uint8Array`, and other classes | `v.instance(...)`, for built-in classes                    |
+| `` `id-${string}` ``                             | `v.pipe(v.string(), v.regex(...))`                         |
 | `object`                                         | `v.record(v.string(), v.unknown())`                        |
 
 ## Composed types
@@ -39,21 +40,22 @@ Other utility types, mapped and conditional types, `keyof`, `typeof`, indexed ac
 
 ## Approximations
 
-| Warning                                           | What is checked instead                                                             |
-| ------------------------------------------------- | ----------------------------------------------------------------------------------- |
-| `UNSUPPORTED_TEMPLATE_LITERAL`                    | `` `id-${string}` `` is checked as a string. Add `@pattern` to be more precise      |
-| `FUNCTION_TYPE_APPROX`                            | The value is a function; its parameters and return type are unknown                 |
-| `PROMISE_TYPE_APPROX`                             | The value is a promise; what it resolves to is unknown                              |
-| `BRANDED_TYPE_APPROX`                             | `string & { __brand: 'Id' }` is checked as a string                                 |
-| `TUPLE_REST_APPROX`                               | `[...string[], number]` is checked as an array of strings and numbers               |
-| `INDEX_KEY_APPROX`                                | Number and template literal keys are not checked, because object keys are strings   |
-| `SYMBOL_KEY_IGNORED`, `CALL_SIGNATURE_IGNORED`    | The rest of the object                                                              |
-| `CLASS_TYPE_APPROX`                               | The public members of your own classes                                              |
-| `ENUM_NOT_EXPORTED`, `ENUM_TYPE_APPROX`           | The enum's values, because the enum itself can't be imported                        |
-| `RECURSIVE_TYPE`, `RECURSIVE_UTILITY`             | Nothing at the marked position. Move the recursive part to its own non-generic type |
-| `UNRESOLVED_TYPE_REF`, `UNSUPPORTED_COMPLEX_TYPE` | Nothing; see `unsupportedFallback` in [configuration](configuration.md)             |
-| `UNSUPPORTED_PARENT`                              | The interface without that parent                                                   |
-| `GENERIC_DECLARATION_SKIPPED`                     | Generic types have no schema of their own; only their uses do                       |
+| Warning                                           | What is checked instead                                                                                      |
+| ------------------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
+| `TEMPLATE_LITERAL_APPROX`                         | The format of `` `id-${string}` `` is checked with a regular expression, but the schema is typed as `string` |
+| `UNSUPPORTED_TEMPLATE_LITERAL`                    | `Uppercase<string>` and similar types are checked as a string. Add `@pattern` to be more precise             |
+| `FUNCTION_TYPE_APPROX`                            | The value is a function; its parameters and return type are unknown                                          |
+| `PROMISE_TYPE_APPROX`                             | The value is a promise; what it resolves to is unknown                                                       |
+| `BRANDED_TYPE_APPROX`                             | `string & { __brand: 'Id' }` is checked as a string                                                          |
+| `TUPLE_REST_APPROX`                               | `[...string[], number]` is checked as an array of strings and numbers                                        |
+| `INDEX_KEY_APPROX`                                | Number and template literal keys are not checked, because object keys are strings                            |
+| `SYMBOL_KEY_IGNORED`, `CALL_SIGNATURE_IGNORED`    | The rest of the object                                                                                       |
+| `CLASS_TYPE_APPROX`                               | The public members of your own classes                                                                       |
+| `ENUM_NOT_EXPORTED`, `ENUM_TYPE_APPROX`           | The enum's values, because the enum itself can't be imported                                                 |
+| `RECURSIVE_TYPE`, `RECURSIVE_UTILITY`             | Nothing at the marked position. Move the recursive part to its own non-generic type                          |
+| `UNRESOLVED_TYPE_REF`, `UNSUPPORTED_COMPLEX_TYPE` | Nothing; see `unsupportedFallback` in [configuration](configuration.md)                                      |
+| `UNSUPPORTED_PARENT`                              | The interface without that parent                                                                            |
+| `GENERIC_DECLARATION_SKIPPED`                     | Generic types have no schema of their own; only their uses do                                                |
 
 With `--strict`, types that can't be converted (`UNSUPPORTED_…`, `UNRESOLVED_TYPE_REF`, and `RECURSIVE_TYPE`) are errors. The other warnings stay warnings.
 

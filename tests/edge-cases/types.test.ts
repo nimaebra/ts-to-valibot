@@ -406,10 +406,10 @@ const CASES: TypeCase[] = [
       export type Id = string & { __brand: 'Id' };
       export type Slug = \`post-\${string}\`;
     `,
-    warnings: ['BRANDED_TYPE_APPROX', 'UNSUPPORTED_TEMPLATE_LITERAL'],
+    warnings: ['BRANDED_TYPE_APPROX', 'TEMPLATE_LITERAL_APPROX'],
     schemas: {
       idSchema: { valid: ['a'], invalid: [1] },
-      slugSchema: { valid: ['post-1'], invalid: [1] },
+      slugSchema: { valid: ['post-1', 'post-', 'post-a\nb'], invalid: [1, 'a', 'a-post-1'] },
     },
   },
   {
@@ -494,6 +494,30 @@ const CASES: TypeCase[] = [
     },
   },
   {
+    name: 'template literals with typed parts',
+    source: `
+      export type Version = \`\${number}.\${bigint}\`;
+      export type Path = \`/\${string}/[a+b]$\`;
+      export type Nested = \`<\${\`#\${number}\`}>\`;
+      export type Mixed = 'auto' | \`\${number}px\` | null;
+    `,
+    warnings: Array.from({ length: 4 }, () => 'TEMPLATE_LITERAL_APPROX'),
+    schemas: {
+      versionSchema: {
+        valid: ['1.2', '-1.5.0', '1e3.10', '0x1f.1'],
+        invalid: ['1.', '.1', 'a.1', '1.01', '1.2 '],
+      },
+      pathSchema: { valid: ['/x/[a+b]$', '//[a+b]$'], invalid: ['/x/a', 'x/[a+b]$'] },
+      nestedSchema: { valid: ['<#1>'], invalid: ['<1>', '<#>'] },
+      mixedSchema: { valid: ['auto', '1.5px', null], invalid: ['px', '1em', undefined] },
+    },
+  },
+  {
+    name: 'template literals with a fixed set of values',
+    source: `export type Size = \`\${'s' | 'm'}-\${boolean}\`;`,
+    schemas: { sizeSchema: { valid: ['s-true', 'm-false'], invalid: ['s-', 'l-true'] } },
+  },
+  {
     name: 'approximated types inside a generic',
     source: `
       type W<T> = { v: T };
@@ -509,7 +533,7 @@ const CASES: TypeCase[] = [
     warnings: [
       'FUNCTION_TYPE_APPROX',
       'CALL_SIGNATURE_IGNORED',
-      'UNSUPPORTED_TEMPLATE_LITERAL',
+      'TEMPLATE_LITERAL_APPROX',
       'PROMISE_TYPE_APPROX',
       'FUNCTION_TYPE_APPROX',
       'SYMBOL_KEY_IGNORED',
@@ -517,7 +541,7 @@ const CASES: TypeCase[] = [
     schemas: {
       aSchema: { valid: [{ v: () => undefined }], invalid: [{ v: 1 }] },
       bSchema: { valid: [{ v: { extra: '' } }], invalid: [{ v: {} }] },
-      cSchema: { valid: [{ v: 'a-b' }], invalid: [{ v: 1 }] },
+      cSchema: { valid: [{ v: 'a-b' }], invalid: [{ v: 1 }, { v: 'b' }] },
       dSchema: { valid: [{ v: Promise.resolve(1) }], invalid: [{ v: 1 }] },
       eSchema: { valid: [{ v: () => undefined }], invalid: [{ v: {} }] },
       fSchema: { valid: [{ v: { f: 1 } }], invalid: [{ v: {} }] },

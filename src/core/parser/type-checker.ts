@@ -22,6 +22,7 @@ import {
 } from './context';
 import { wrapOptionality } from './optionality';
 import { parseJSDoc } from './parse-jsdoc';
+import { createTemplateLiteralRegex } from './template-literal';
 
 /** Globals whose instances can't be told apart from primitives or plain objects. */
 const NON_INSTANCE_GLOBALS = new Set(['Object', 'String', 'Number', 'Boolean', 'Symbol', 'BigInt']);
@@ -148,7 +149,7 @@ function convertPrimitive(
     });
   }
   if (flags & (ts.TypeFlags.TemplateLiteral | ts.TypeFlags.StringMapping)) {
-    return createTemplateLiteralSchema(ctx, origin);
+    return createTemplateLiteralSchema(type, ctx, origin);
   }
   return undefined;
 }
@@ -164,15 +165,31 @@ export function createNonPrimitiveSchema(ctx: ParseContext): AnnotatedSchemaNode
   return createAnnotated({ kind: 'record', key: primitive('string'), value: primitive('unknown') });
 }
 
-export function createTemplateLiteralSchema(
+function createTemplateLiteralSchema(
+  type: ts.Type,
   ctx: ParseContext,
   origin: ts.Node | undefined,
 ): AnnotatedSchemaNode {
+  const regex =
+    type.flags & ts.TypeFlags.TemplateLiteral
+      ? createTemplateLiteralRegex(type as ts.TemplateLiteralType)
+      : undefined;
+  if (regex) {
+    warnApproximation(
+      ctx,
+      origin,
+      'TEMPLATE_LITERAL_APPROX',
+      'The format of a template literal type is checked, but the schema is typed as a string.',
+    );
+    return createAnnotated(primitive('string').node, {
+      actions: [{ kind: 'regex', args: [regex] }],
+    });
+  }
   return handleUnsupported(
     ctx,
     origin,
     'UNSUPPORTED_TEMPLATE_LITERAL',
-    'Template literal types are only checked as plain strings.',
+    `"${ctx.checker.typeToString(type)}" is only checked as a plain string.`,
     primitive('string'),
   );
 }
