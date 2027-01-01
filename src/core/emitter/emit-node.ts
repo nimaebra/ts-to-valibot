@@ -20,7 +20,11 @@ export function emitAnnotatedNode(
 ): string {
   const pipeItems: string[] = [];
 
-  for (const action of annotated.actions) {
+  // `v.minSize` and others don't accept readonly collections, so `v.readonly` comes last
+  const isReadonly = ({ kind }: PipeActionNode) => kind === 'readonly';
+  for (const action of annotated.actions.toSorted(
+    (a, b) => Number(isReadonly(a)) - Number(isReadonly(b)),
+  )) {
     pipeItems.push(emitAction(action, annotated.node, ctx));
   }
 

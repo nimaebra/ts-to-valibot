@@ -43,6 +43,16 @@ const FORMAT_MAP = new Map<string, PipeActionKind>([
   ['date-time', 'isoTimestamp'],
   ['isotimestamp', 'isoTimestamp'],
   ['isodatetime', 'isoDateTime'],
+  ['rfcemail', 'rfcEmail'],
+  ['slug', 'slug'],
+  ['creditcard', 'creditCard'],
+  ['bic', 'bic'],
+  ['imei', 'imei'],
+  ['mac48', 'mac48'],
+  ['mac64', 'mac64'],
+  ['octal', 'octal'],
+  ['isotimesecond', 'isoTimeSecond'],
+  ['isoweek', 'isoWeek'],
 ]);
 
 /** Tags that take a value plus an optional message. */
@@ -102,10 +112,11 @@ export function parseJSDoc(node: ts.Node): ParsedJSDoc {
     if (valueKind) {
       const { token, message } = parseTokenAndMessage(rest);
       const value = parseTagValue(token);
-      if (value === undefined) {
+      const requirement = getUnmetRequirement(valueKind, value);
+      if (requirement) {
         result.problems.push({
           code: 'INVALID_TAG_VALUE',
-          message: `@${tag.name} needs a number or an ISO date, but got "${token}".`,
+          message: `@${tag.name} needs ${requirement}, but got "${token}".`,
         });
       } else {
         result.actions.push(createAction(valueKind, message, [value]));
@@ -268,6 +279,22 @@ const ISO_DATE_PATTERN = /^\d{4}-\d{2}-\d{2}(?:T[\d:.]+(?:Z|[+-]\d{2}:\d{2})?)?$
 function parseTagValue(token: string): number | Date | undefined {
   if (NUMBER_PATTERN.test(token)) return Number(token);
   return parseIsoDate(token);
+}
+
+/** Describe what a tag needs when its value is invalid. */
+function getUnmetRequirement(
+  kind: PipeActionKind,
+  value: number | Date | undefined,
+): string | undefined {
+  switch (kind) {
+    case 'minLength':
+    case 'maxLength':
+      return Number.isInteger(value) && (value as number) >= 0 ? undefined : 'a whole number';
+    case 'multipleOf':
+      return typeof value === 'number' && value > 0 ? undefined : 'a positive number';
+    default:
+      return value === undefined ? 'a number or an ISO date' : undefined;
+  }
 }
 
 export function parseIsoDate(text: string): Date | undefined {
