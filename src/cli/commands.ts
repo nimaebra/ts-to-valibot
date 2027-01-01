@@ -27,11 +27,14 @@ export async function runCli(
   const resolveEntryImport = buildCrossEntryResolver(entries, cwd, (outputPath, entry) =>
     usesNodeResolution(outputPath, resolveOptions(entry, flags).tsconfigPath),
   );
+  const dependencies = new Map<ConfigEntry, string[]>();
   const runEntries = async (targets: ConfigEntry[]): Promise<boolean> => {
     let succeeded = true;
     for (const entry of targets) {
       try {
-        succeeded = (await processEntry(entry, flags, cwd, resolveEntryImport)) && succeeded;
+        const result = await processEntry(entry, flags, cwd, resolveEntryImport);
+        dependencies.set(entry, result.dependencies);
+        succeeded = result.succeeded && succeeded;
       } catch (error) {
         reportError(error);
         succeeded = false;
@@ -42,7 +45,7 @@ export async function runCli(
 
   const succeeded = await runEntries(entries);
   if (flags.watch) {
-    await watchEntries(entries, cwd, runEntries);
+    await watchEntries(entries, cwd, runEntries, (entry) => dependencies.get(entry) ?? []);
     return 0;
   }
   return succeeded ? 0 : 1;
@@ -81,13 +84,13 @@ async function getEntries(
   return named;
 }
 
-/** Generate one file. Returns false when there were errors. */
+/** Generate one file, and return what it depends on. */
 async function processEntry(
   entry: ConfigEntry,
   flags: CliFlags,
   cwd: string,
   resolveEntryImport: (importPath: string, fromFile: string) => string | undefined,
-): Promise<boolean> {
+): Promise<{ succeeded: boolean; dependencies: string[] }> {
   const start = performance.now();
   const inputPath = path.resolve(cwd, entry.input);
   const outputPath = path.resolve(cwd, entry.output);
@@ -140,5 +143,5 @@ async function processEntry(
     isWritten,
     cwd,
   });
-  return !hasErrors;
+  return { succeeded: !hasErrors, dependencies: result.dependencies };
 }

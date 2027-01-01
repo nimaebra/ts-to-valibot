@@ -8,7 +8,13 @@ import { type PlannedImports, planImports } from './passes/imports-pass';
 import { runObjectPass } from './passes/object-pass';
 import { runUnionPass } from './passes/union-pass';
 import { runVariantPass } from './passes/variant-pass';
-import { createSourceProgram, getSourceErrors, getSourcePath, stripExtension } from './program';
+import {
+  createSourceProgram,
+  getDependencies,
+  getSourceErrors,
+  getSourcePath,
+  stripExtension,
+} from './program';
 import type { Diagnostic, GenerateOptions, GenerateResult, GeneratedSchemaInfo } from './types';
 import { generateIntegrationTestFile } from './validator/generate-test-file';
 import { type ExternalSchema, verifyTypesInMemory } from './validator/verify-types';
@@ -112,6 +118,7 @@ export function generate(options: GenerateOptions): GenerateResult {
     schemas,
     errors,
     warnings,
+    dependencies: getDependencies(context),
   };
 }
 
