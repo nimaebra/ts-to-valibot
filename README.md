@@ -130,11 +130,12 @@ npx ts-to-valibot [options]                    # everything in ts-to-valibot.con
 | `--keep-comments`            | Copy JSDoc comments to the generated schemas                                          |
 | `--skip-validation`          | Skip checking the schemas against the source types                                    |
 | `--strict`                   | Fail on unsupported types, and write nothing when there are errors. Recommended in CI |
+| `--check`                    | Write nothing, and fail when a generated file is missing or outdated. For CI          |
 | `-w, --watch`                | Regenerate when an input file or its imports change                                   |
 | `--no-format`                | Skip formatting with Prettier                                                         |
 | `--tsconfig <path>`          | Path to `tsconfig.json`; the closest one is used by default                           |
 
-The exit code is `1` when any file has errors.
+The exit code is `1` when any file has errors, or is outdated with `--check`.
 
 ## Config file
 

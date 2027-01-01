@@ -23,6 +23,8 @@ export interface EntryReport {
   errors: Diagnostic[];
   durationMs: number;
   isWritten: boolean;
+  /** Files that don't match the source; only set with `--check` */
+  outdatedFiles?: string[];
   cwd: string;
 }
 
@@ -35,8 +37,19 @@ export function reportEntryResult(report: EntryReport): void {
   const output = path.relative(cwd, report.output);
   if (!report.isWritten) {
     console.error(
-      `ts-to-valibot: ${input} has ${errors.length} error(s), so ${output} was not written`,
+      `ts-to-valibot: ${input} has ${errors.length} error(s), so ${output} was not ${report.outdatedFiles ? 'checked' : 'written'}`,
     );
+    return;
+  }
+  if (report.outdatedFiles) {
+    for (const file of report.outdatedFiles) {
+      console.error(
+        `ts-to-valibot: ${path.relative(cwd, file)} is missing or outdated. Generate it again without --check`,
+      );
+    }
+    if (report.outdatedFiles.length === 0) {
+      console.log(`ts-to-valibot: ${output} is up to date (${report.durationMs}ms)`);
+    }
     return;
   }
   const suffix = errors.length > 0 ? ` with ${errors.length} error(s)` : '';

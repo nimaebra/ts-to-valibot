@@ -21,6 +21,7 @@ export async function main(argv: string[]): Promise<number> {
     .option('--keep-comments', 'Copy JSDoc comments to the generated schemas')
     .option('--skip-validation', 'Skip checking the schemas against the source types')
     .option('--strict', 'Fail on unsupported types, and write nothing when there are errors')
+    .option('--check', 'Write nothing, and fail when a generated file is missing or outdated')
     .option('-w, --watch', 'Regenerate when an input file or its imports change')
     .option('--no-format', 'Skip formatting with Prettier')
     .option('--tsconfig <path>', 'Path to tsconfig.json')

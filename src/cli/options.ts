@@ -21,6 +21,7 @@ export interface CliFlags {
   skipValidation?: boolean;
   strict?: boolean;
   watch?: boolean;
+  check?: boolean;
   /** `true` unless `--no-format` is passed */
   format?: boolean;
   tsconfig?: string;

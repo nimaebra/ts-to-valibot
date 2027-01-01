@@ -15,6 +15,7 @@ export async function runCli(
   output: string | undefined,
   flags: CliFlags,
 ): Promise<number> {
+  if (flags.check && flags.watch) throw new Error('--check and --watch cannot be combined.');
   const cwd = process.cwd();
   const entries = await getEntries(input, output, flags, cwd);
 
@@ -110,11 +111,8 @@ async function processEntry(
       entry.resolveImportPath?.(importPath, fromFile) ?? resolveEntryImport(importPath, fromFile),
   });
 
-  const write = async (filePath: string, code: string) => {
-    const content = options.format ? await formatWithPrettier(code, filePath) : code;
-    fs.mkdirSync(path.dirname(filePath), { recursive: true });
-    fs.writeFileSync(filePath, content);
-  };
+  const format = (filePath: string, code: string) =>
+    options.format ? formatWithPrettier(code, filePath) : code;
   const getSpecifier = (from: string, to: string) =>
     getImportSpecifier(from, to, usesNodeResolution(from, options.tsconfigPath));
 
@@ -122,14 +120,26 @@ async function processEntry(
   // Never replace a good file because the source was saved halfway through an edit
   const isSourceBroken = result.errors.some(({ code }) => code.startsWith('INVALID_SOURCE'));
   const isWritten = !hasErrors || (!flags.strict && !isSourceBroken);
+  const outdatedFiles: string[] = [];
   if (isWritten) {
-    await write(outputPath, result.getValibotSchemasFile(getSpecifier(outputPath, inputPath)));
+    const files = new Map<string, string>();
+    const code = result.getValibotSchemasFile(getSpecifier(outputPath, inputPath));
+    files.set(outputPath, await format(outputPath, code));
     if (testPath) {
       const testCode = result.getIntegrationTestFile(
         getSpecifier(testPath, inputPath),
         getSpecifier(testPath, outputPath),
       );
-      await write(testPath, testCode);
+      files.set(testPath, await format(testPath, testCode));
+    }
+
+    for (const [filePath, content] of files) {
+      if (flags.check) {
+        if (!hasContent(filePath, content)) outdatedFiles.push(filePath);
+        continue;
+      }
+      fs.mkdirSync(path.dirname(filePath), { recursive: true });
+      fs.writeFileSync(filePath, content);
     }
   }
 
@@ -141,7 +151,15 @@ async function processEntry(
     errors: result.errors,
     durationMs: Math.round(performance.now() - start),
     isWritten,
+    ...(flags.check ? { outdatedFiles } : {}),
     cwd,
   });
-  return { succeeded: !hasErrors, dependencies: result.dependencies };
+  return { succeeded: !hasErrors && outdatedFiles.length === 0, dependencies: result.dependencies };
+}
+
+/** Compare a file with its expected content. Git may have changed the line endings. */
+function hasContent(filePath: string, expected: string): boolean {
+  if (!fs.existsSync(filePath)) return false;
+  const normalize = (text: string) => text.replaceAll('\r\n', '\n');
+  return normalize(fs.readFileSync(filePath, 'utf8')) === normalize(expected);
 }
