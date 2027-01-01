@@ -115,7 +115,7 @@ export type SchemaNode =
   | { kind: 'union'; options: AnnotatedSchemaNode[] }
   | { kind: 'variant'; discriminator: string; options: AnnotatedSchemaNode[] }
   | { kind: 'intersection'; options: AnnotatedSchemaNode[] }
-  | { kind: 'enum'; enumName: string }
+  | { kind: 'enum'; enumName: string; values: (string | number)[] }
   | { kind: 'picklist'; values: (string | number | bigint)[] }
   | { kind: 'instance'; className: string }
   /** A plain object schema rebuilt from the entries of a piped one */

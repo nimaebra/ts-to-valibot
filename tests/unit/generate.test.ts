@@ -179,6 +179,7 @@ describe('unions', () => {
     ['an optional discriminator', "{ kind?: 'a' } | { kind: 'b' }"],
     ['a wide discriminator', "{ kind: string } | { kind: 'b' }"],
     ['repeated values', "{ kind: 'a'; a: 1 } | { kind: 'a'; b: 1 }"],
+    ['overlapping values', "{ kind: 'a' | 'b'; a: 1 } | { kind: 'b' | 'c'; b: 1 }"],
   ])('does not use v.variant with %s', (_name, type) => {
     expect(emit(`export type A = ${type};`)).not.toContain('variant');
   });
@@ -192,6 +193,47 @@ describe('unions', () => {
     `);
     expect(code).toMatch(/v\.variant\('type', \[\s+xSchema,\s+ySchema,\s+\]\)/);
     expect(accepts(schemas.uSchema, { type: 'y', y: 1 })).toBe(true);
+  });
+});
+
+describe('discriminators', () => {
+  const source = (a: string, b: string, extra = '') =>
+    `${extra} export interface A ${a} export interface B ${b} export type U = A | B;`;
+
+  it.each([
+    [
+      'documented interfaces',
+      `/** First */ export interface A { type: 'a'; x: 1 }
+       /** Second */ export interface B { type: 'b'; y: 1 }
+       export type U = A | B;`,
+    ],
+    ['documented keys', source("{\n/** Key */\ntype: 'a'; x: 1 }", "{ type: 'b'; y: 1 }")],
+    ['readonly keys', source("{ readonly type: 'a'; x: 1 }", "{ readonly type: 'b'; y: 1 }")],
+    ['several values', source("{ type: 'a' | 'c'; x: 1 }", "{ type: 'b'; y: 1 }")],
+    ['aliased values', source('{ type: K; x: 1 }', "{ type: 'b'; y: 1 }", "type K = 'a' | 'c';")],
+    [
+      'inherited keys',
+      source('extends Base { x: 1 }', "{ type: 'b'; y: 1 }", "interface Base { type: 'a' }"),
+    ],
+    ['readonly objects', "export type U = Readonly<{ type: 'a'; x: 1 }> | { type: 'b'; y: 1 };"],
+  ])('uses v.variant with %s', (_name, sourceText) => {
+    const { code, schemas } = generateModule(sourceText);
+    expect(code).toContain("v.variant('type'");
+    expect(accepts(schemas.uSchema, { type: 'a', x: 1 })).toBe(true);
+    expect(accepts(schemas.uSchema, { type: 'b', y: 1 })).toBe(true);
+    expect(accepts(schemas.uSchema, { type: 'b', x: 1 })).toBe(false);
+  });
+
+  it('uses v.variant with enums and groups of enum members', () => {
+    const { code, schemas } = generateModule(`
+      export enum K { A = 'a', B = 'b' }
+      export enum L { C = 'c', D = 'd', E = 'e' }
+      export type U = { type: K; x: 1 } | { type: L.C | L.D; y: 1 };
+    `);
+    expect(code).toContain("v.variant('type'");
+    expect(accepts(schemas.uSchema, { type: 'b', x: 1 })).toBe(true);
+    expect(accepts(schemas.uSchema, { type: 'd', y: 1 })).toBe(true);
+    expect(accepts(schemas.uSchema, { type: 'e', y: 1 })).toBe(false);
   });
 });
 

@@ -73,7 +73,7 @@ describe('variant-pass', () => {
     expect(detectDiscriminator([a, b], new Map())).toBeUndefined();
   });
 
-  it('returns undefined when a branch has top-level pipe metadata', () => {
+  it('accepts branches with metadata', () => {
     const a = createAnnotated(
       {
         kind: 'object',
@@ -102,6 +102,6 @@ describe('variant-pass', () => {
       ],
     });
 
-    expect(detectDiscriminator([a, b], new Map())).toBeUndefined();
+    expect(detectDiscriminator([a, b], new Map())).toBe('kind');
   });
 });
