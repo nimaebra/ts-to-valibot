@@ -311,7 +311,7 @@ function parseEnum(
   const values = [...local.enumValues.values()];
   const isImportable = local.kind === 'enum' && local.exportName !== undefined;
   if (isImportable && options.enumStrategy === 'enum') {
-    return createAnnotated({ kind: 'enum', enumName: local.name });
+    return createAnnotated({ kind: 'enum', enumName: local.name, values });
   }
 
   if (local.kind === 'enum' && !local.exportName) {
