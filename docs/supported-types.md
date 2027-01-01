@@ -18,23 +18,24 @@ Everything in the first two tables is checked against the source type after gene
 
 ## Composed types
 
-| TypeScript                          | Valibot                                                         |
-| ----------------------------------- | --------------------------------------------------------------- |
-| `interface`, `{ ... }`              | `v.object({...})`, or the strict and loose versions             |
-| `interface B extends A`             | `v.object({ ...aSchema.entries, ... })`                         |
-| `a?: T`                             | `v.optional(...)`, or `v.exactOptional(...)`                    |
-| `T \| null`, `T \| undefined`, both | `v.nullable(...)`, `v.undefinedable(...)`, and `v.nullish(...)` |
-| `T[]`, `Set<T>`, `Map<K, V>`        | `v.array(...)`, `v.set(...)`, `v.map(...)`                      |
-| `[A, B?]`, `[A, ...B[]]`            | `v.tuple([...])`, `v.tupleWithRest([...], ...)`                 |
-| `readonly T[]`, `readonly a: T`     | `v.pipe(..., v.readonly())`                                     |
-| `Record<string, T>`                 | `v.record(v.string(), ...)`                                     |
-| `Record<'a' \| 'b', T>`             | `v.object({ a: ..., b: ... })`                                  |
-| `{ a: T; [key: string]: U }`        | `v.objectWithRest({ a: ... }, ...)`                             |
-| `A \| B`                            | `v.variant(...)` with a discriminator, otherwise `v.union(...)` |
-| `A & B`                             | `v.intersect([...])`, or one merged object in strict mode       |
-| `Partial`, `Required`               | `v.partial(...)`, `v.required(...)`                             |
-| `Pick`, `Omit`                      | `v.pick(...)`, `v.omit(...)`                                    |
-| Recursive types                     | `v.lazy(...)`                                                   |
+| TypeScript                          | Valibot                                                          |
+| ----------------------------------- | ---------------------------------------------------------------- |
+| `interface`, `{ ... }`              | `v.object({...})`, or the strict and loose versions              |
+| `interface B extends A`             | `v.object({ ...aSchema.entries, ... })`                          |
+| `a?: T`                             | `v.optional(...)`, or `v.exactOptional(...)`                     |
+| `T \| null`, `T \| undefined`, both | `v.nullable(...)`, `v.undefinedable(...)`, and `v.nullish(...)`  |
+| `T[]`, `Set<T>`, `Map<K, V>`        | `v.array(...)`, `v.set(...)`, `v.map(...)`                       |
+| `[A, B?]`, `[A, ...B[]]`            | `v.tuple([...])`, `v.tupleWithRest([...], ...)`                  |
+| `readonly T[]`, `readonly a: T`     | `v.pipe(..., v.readonly())`                                      |
+| `Record<string, T>`                 | `v.record(v.string(), ...)`                                      |
+| `Record<'a' \| 'b', T>`             | `v.object({ a: ..., b: ... })`                                   |
+| `{ a: T; [key: string]: U }`        | `v.objectWithRest({ a: ... }, ...)`                              |
+| `A \| B`                            | `v.variant(...)` with a discriminator, otherwise `v.union(...)`  |
+| `A & B`                             | `v.intersect([...])`, or one merged object in strict mode        |
+| `Partial`, `Required`               | `v.partial(...)`, `v.required(...)`                              |
+| `Pick`, `Omit`                      | `v.pick(...)`, `v.omit(...)`                                     |
+| `A \| B` with `type: 'a' \| 'b'`    | `v.variant(...)` too; values may not overlap between `A` and `B` |
+| Recursive types                     | `v.lazy(...)`                                                    |
 
 Other utility types, mapped and conditional types, `keyof`, `typeof`, indexed access, and instantiated generics are resolved by TypeScript first, and then converted as above.
 

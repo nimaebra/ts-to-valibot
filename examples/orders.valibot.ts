@@ -33,6 +33,6 @@ export const orderSchema = object({
   id: bigint(),
   customer: pick(object(userSchema.entries), ['id', 'email']),
   currency: currencySchema,
-  items: pipe(array(orderItemSchema), readonly(), minLength(1, 'Add at least one item')),
+  items: pipe(array(orderItemSchema), minLength(1, 'Add at least one item'), readonly()),
   placedAt: nullable(date()),
 });

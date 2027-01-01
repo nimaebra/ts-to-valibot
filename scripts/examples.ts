@@ -8,7 +8,12 @@ import { readFileSync, writeFileSync } from 'node:fs';
 const isCheck = process.argv.includes('--check');
 const read = (file: string) => readFileSync(file, 'utf8').replaceAll('\r\n', '\n');
 
-const files = ['README.md', 'examples/models.valibot.ts', 'examples/orders.valibot.ts'];
+const files = [
+  'README.md',
+  'examples/models.valibot.ts',
+  'examples/orders.valibot.ts',
+  'examples/events.valibot.ts',
+];
 const before = files.map((file) => {
   try {
     return read(file);
