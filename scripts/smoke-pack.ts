@@ -79,7 +79,14 @@ const FILES = {
     user: User;
     /** @default 1 */
     quantity?: number;
-  }`,
+    /** @minItems 1 */
+    tags: ReadonlySet<\`tag-\${string}\`>;
+    event: Paid | Sent;
+  }
+  /** Documented */
+  export interface Paid { readonly type: 'paid' | 'refunded'; /** @format bic */ bank: string }
+  /** Documented */
+  export interface Sent { readonly type: 'sent' }`,
   'ts-to-valibot.config.ts': `import { defineConfig } from 'ts-to-valibot';
   export default defineConfig([
     { input: 'user.ts', output: 'out/user.valibot.ts' },
@@ -125,6 +132,9 @@ try {
   assert(output.match(/generated/g)?.length === 2, `Unexpected CLI output:\n${output}`);
   const order = readFileSync(join(directory, 'out/order.valibot.ts'), 'utf8');
   assert(order.includes("from './user.valibot.js'"), `Missing schema import:\n${order}`);
+
+  assert(order.includes("v.variant('type'"), `Missing variant:\n${order}`);
+  run(process.execPath, [cli, '--strict', '--check']);
 
   run(process.execPath, [join(directory, 'node_modules/typescript/bin/tsc'), '-p', '.']);
   console.log(
