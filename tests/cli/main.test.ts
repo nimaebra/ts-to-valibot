@@ -79,7 +79,7 @@ describe('single file mode', () => {
   });
 
   it('treats unsupported types as warnings, or as errors with --strict', async () => {
-    const project = createProject({ 'model.ts': 'export type Slug = `a-${string}`;' });
+    const project = createProject({ 'model.ts': 'export type Slug = Uppercase<string>;' });
     const lenient = await run(project, 'model.ts', 'out.ts');
     expect(lenient.exitCode).toBe(0);
     expect(lenient.output).toContain('[WARN] UNSUPPORTED_TEMPLATE_LITERAL [Slug] (model.ts:1:');

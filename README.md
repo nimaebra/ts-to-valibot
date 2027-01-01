@@ -174,7 +174,7 @@ result.getValibotSchemasFile('./models'); // generated code; pass the import pat
 ## Limitations
 
 - **Generic types have no schema of their own.** `Page<T>` is skipped, but `type UserPage = Page<User>` works.
-- **Some types can't be fully checked at runtime.** Template literal types are checked as strings, functions only as functions, and promises only as promises. You get a warning for each.
+- **Some types can't be fully checked at runtime.** Types such as `Uppercase<string>` are checked as strings, functions only as functions, and promises only as promises. You get a warning for each.
 - **Watch mode only follows input files.** A change in a file that an input imports doesn't trigger a run.
 - **TypeScript 7 isn't supported yet**, because it doesn't include the compiler API this tool uses. Your project can still use it; `ts-to-valibot` installs its own TypeScript 5.8+ or 6.
 
