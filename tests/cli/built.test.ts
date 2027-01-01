@@ -83,4 +83,18 @@ describe('built CLI', () => {
     project.write('model.ts', 'export type A = 1;');
     await waitFor(() => expect(project.exists('out.ts')).toBe(true));
   });
+
+  it('regenerates when an imported type changes', async () => {
+    const project = createProject({
+      'model.ts': "import type { B } from './b'; export interface A { b: B }",
+      'b.ts': "import type { C } from './c'; export type B = C;",
+      'c.ts': 'export type C = string;',
+    });
+    const { waitFor, getOutput } = startWatching(project.directory, 'model.ts', 'out.ts');
+    await waitFor(() => expect(getOutput()).toContain('Watching 3 file(s)'));
+    expect(project.read('out.ts')).toContain('b: v.string()');
+
+    project.write('c.ts', 'export type C = number;');
+    await waitFor(() => expect(project.read('out.ts')).toContain('b: v.number()'));
+  });
 });

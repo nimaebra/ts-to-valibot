@@ -1,3 +1,4 @@
+import fs from 'node:fs';
 import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { main } from '../../src/cli/main';
@@ -73,5 +74,42 @@ describe('watchEntries', () => {
     await waitFor(() => expect(log).toHaveBeenCalled());
     process.emit('SIGINT');
     expect(await running).toBe(0);
+  });
+
+  it('follows imported files, including new and restored ones, but not outputs', async () => {
+    const log = vi.spyOn(console, 'log').mockReturnValue();
+    const project = createProject({ 'a.ts': '1', 'b.ts': '1', 'c.ts': '1', 'out.ts': '1' });
+    const resolve = (file: string) => path.join(project.directory, file);
+    let imported = ['b.ts', 'out.ts'];
+    const run = vi.fn(() => Promise.resolve());
+    const watching = watchEntries(
+      [{ input: 'a.ts', output: 'out.ts' }],
+      project.directory,
+      run,
+      () => imported.map(resolve),
+    );
+    await waitFor(() => expect(log).toHaveBeenCalledWith(expect.stringContaining('2 file(s)')));
+
+    imported = ['c.ts'];
+    project.write('b.ts', '2');
+    await waitFor(() => expect(run).toHaveBeenCalledTimes(1));
+    await new Promise((done) => setTimeout(done, 300));
+
+    // `b.ts` is no longer imported, and `out.ts` is generated
+    project.write('b.ts', '3');
+    project.write('out.ts', '2');
+    await new Promise((done) => setTimeout(done, 400));
+    expect(run).toHaveBeenCalledTimes(1);
+
+    imported = [];
+    fs.rmSync(resolve('c.ts'));
+    project.write('a.ts', '2');
+    await waitFor(() => expect(run).toHaveBeenCalledTimes(2));
+    await new Promise((done) => setTimeout(done, 300));
+    project.write('c.ts', '2');
+    await waitFor(() => expect(run).toHaveBeenCalledTimes(3));
+
+    process.emit('SIGINT');
+    await watching;
   });
 });

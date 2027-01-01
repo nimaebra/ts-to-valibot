@@ -130,7 +130,7 @@ npx ts-to-valibot [options]                    # everything in ts-to-valibot.con
 | `--keep-comments`            | Copy JSDoc comments to the generated schemas                                          |
 | `--skip-validation`          | Skip checking the schemas against the source types                                    |
 | `--strict`                   | Fail on unsupported types, and write nothing when there are errors. Recommended in CI |
-| `-w, --watch`                | Regenerate when an input file changes                                                 |
+| `-w, --watch`                | Regenerate when an input file or its imports change                                   |
 | `--no-format`                | Skip formatting with Prettier                                                         |
 | `--tsconfig <path>`          | Path to `tsconfig.json`; the closest one is used by default                           |
 
@@ -168,6 +168,7 @@ const result = generate({
 
 result.errors; // problems that make the output wrong
 result.warnings; // types that are only checked approximately
+result.dependencies; // project files the source imports, for watchers and caches
 result.getValibotSchemasFile('./models'); // generated code; pass the import path of the source file
 ```
 
@@ -175,7 +176,6 @@ result.getValibotSchemasFile('./models'); // generated code; pass the import pat
 
 - **Generic types have no schema of their own.** `Page<T>` is skipped, but `type UserPage = Page<User>` works.
 - **Some types can't be fully checked at runtime.** Types such as `Uppercase<string>` are checked as strings, functions only as functions, and promises only as promises. You get a warning for each.
-- **Watch mode only follows input files.** A change in a file that an input imports doesn't trigger a run.
 - **TypeScript 7 isn't supported yet**, because it doesn't include the compiler API this tool uses. Your project can still use it; `ts-to-valibot` installs its own TypeScript 5.8+ or 6.
 
 ## Contributing

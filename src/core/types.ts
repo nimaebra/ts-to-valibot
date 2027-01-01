@@ -93,6 +93,8 @@ export interface GenerateResult {
   errors: Diagnostic[];
   /** Actionable warnings for unsupported or approximate constructs */
   warnings: Diagnostic[];
+  /** Absolute paths of the project files the source file imports, directly or through others */
+  dependencies: string[];
 }
 
 export interface ConfigEntry extends Omit<GenerateOptions, 'sourceText' | 'sourceFilePath'> {

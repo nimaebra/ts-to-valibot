@@ -152,6 +152,19 @@ export function createSourceProgram(options: {
   };
 }
 
+/** List the files the source file imports, without libraries and installed packages. */
+export function getDependencies({ program, sourceFile }: ProgramContext): string[] {
+  return program
+    .getSourceFiles()
+    .filter(
+      (file) =>
+        file !== sourceFile &&
+        !program.isSourceFileDefaultLibrary(file) &&
+        !file.fileName.includes('/node_modules/'),
+    )
+    .map((file) => path.resolve(file.fileName));
+}
+
 /** Report syntax errors in the source file, which would otherwise lead to missing schemas. */
 export function getSourceErrors({ program, sourceFile }: ProgramContext): Diagnostic[] {
   return program.getSyntacticDiagnostics(sourceFile).map(({ code, messageText, start }) => {
