@@ -253,3 +253,47 @@ describe('config files', () => {
     expect(result.output).toContain(message);
   });
 });
+
+describe('--check', () => {
+  it('passes only while the generated files match their source', async () => {
+    const project = createProject({
+      'model.ts': "import type { B } from './b'; export interface A { b: B }",
+      'b.ts': 'export type B = string;',
+      'ts-to-valibot.config.mjs': `export default {
+        input: 'model.ts', output: 'out.ts', testOutput: 'check.ts',
+      }`,
+    });
+    const missing = await run(project, '--check');
+    expect(missing.exitCode).toBe(1);
+    expect(missing.output).toContain('out.ts is missing or outdated');
+    expect(missing.output).toContain('check.ts is missing or outdated');
+    expect(project.exists('out.ts')).toBe(false);
+
+    await run(project);
+    const current = await run(project, '--check');
+    expect(current).toMatchObject({ exitCode: 0 });
+    expect(current.output).toContain('out.ts is up to date');
+
+    const code = project.read('out.ts');
+    project.write('out.ts', code.replaceAll('\n', '\r\n'));
+    expect(await run(project, '--check')).toMatchObject({ exitCode: 0 });
+
+    project.write('b.ts', 'export type B = number;');
+    const outdated = await run(project, '--check');
+    expect(outdated.exitCode).toBe(1);
+    expect(outdated.output).toContain('out.ts is missing or outdated');
+    expect(outdated.output).not.toContain('check.ts');
+    expect(project.read('out.ts')).toContain('v.string()');
+  });
+
+  it('fails on errors, and rejects --watch', async () => {
+    const project = createProject({ 'model.ts': 'export interface A {' });
+    const broken = await run(project, 'model.ts', 'out.ts', '--check');
+    expect(broken.exitCode).toBe(1);
+    expect(broken.output).toContain('out.ts was not checked');
+
+    const watching = await run(project, 'model.ts', 'out.ts', '--check', '--watch');
+    expect(watching.exitCode).toBe(1);
+    expect(watching.output).toContain('cannot be combined');
+  });
+});
