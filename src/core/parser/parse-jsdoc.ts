@@ -9,6 +9,8 @@ export interface ParsedJSDoc {
   objectModeOverride?: ObjectMode;
   /** Raw text of the `@default` tag, interpreted once the target type is known */
   defaultText?: string;
+  /** Raw text of each `@example` tag, interpreted like the default */
+  exampleTexts?: string[];
   /** Tags that were recognised but could not be used */
   problems: JSDocProblem[];
 }
@@ -172,6 +174,8 @@ export function parseJSDoc(node: ts.Node): ParsedJSDoc {
         if (rest) {
           metadata.examples ??= [];
           metadata.examples.push(parseLiteralValue(rest));
+          result.exampleTexts ??= [];
+          result.exampleTexts.push(rest);
         }
         break;
       case 'deprecated':

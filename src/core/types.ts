@@ -76,6 +76,8 @@ export interface GeneratedSchemaInfo {
   hasUnverifiableType?: boolean;
   /** Whether the schema contains readonly actions that diverge input/output types */
   hasReadonly?: boolean;
+  /** Whether `readonly` differs between the schema and the source type */
+  hasLooseReadonly?: boolean;
   /** Whether the schema type is narrower than the source type (checked in one direction) */
   isNarrowed?: boolean;
   /** Name the source module exports the declaration under, when it differs from `sourceName` */

@@ -43,6 +43,7 @@ export interface ParseContext {
     hasUnverifiableType: boolean;
     hasDefault: boolean;
     hasReadonly: boolean;
+    hasLooseReadonly: boolean;
     isNarrowed: boolean;
   };
 }

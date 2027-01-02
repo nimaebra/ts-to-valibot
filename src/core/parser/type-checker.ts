@@ -21,6 +21,7 @@ import {
   warnApproximation,
 } from './context';
 import { wrapOptionality } from './optionality';
+import { getBigIntValue, isContradiction } from './literal-fit';
 import { parseJSDoc } from './parse-jsdoc';
 import { createTemplateLiteralRegex } from './template-literal';
 
@@ -63,6 +64,10 @@ export function convertTsType(
   }
 
   if (type.isIntersection()) {
+    const base = type.types.find(isPrimitiveType);
+    if (base) return createBrandedSchema(ctx, origin, convert(base));
+    const merged = mergeIntersection(type, ctx, origin, path);
+    if (merged) return merged;
     return createAnnotated({ kind: 'intersection', options: type.types.map(convert) });
   }
 
@@ -88,6 +93,96 @@ export function convertTsType(
     convertGlobalObject(type, ctx, origin, convert) ??
     convertObjectProperties(type, ctx, origin, path)
   );
+}
+
+export function isPrimitiveType(type: ts.Type): boolean {
+  const flags =
+    ts.TypeFlags.StringLike |
+    ts.TypeFlags.NumberLike |
+    ts.TypeFlags.BigIntLike |
+    ts.TypeFlags.BooleanLike |
+    ts.TypeFlags.ESSymbolLike;
+  return Boolean(type.flags & flags) && !(type.flags & ts.TypeFlags.EnumLike);
+}
+
+/** Keep the base of a branded primitive: the brand only exists at compile time. */
+export function createBrandedSchema(
+  ctx: ParseContext,
+  node: ts.Node | undefined,
+  base: AnnotatedSchemaNode,
+): AnnotatedSchemaNode {
+  const message = 'The brand of a branded type is not checked.';
+  warnApproximation(ctx, node, 'BRANDED_TYPE_APPROX', message);
+  return base;
+}
+
+/**
+ * Merge an intersection into one object when one of its parts is a closed object, because
+ * closed objects reject each other's keys.
+ */
+export function mergeIntersection(
+  type: ts.Type,
+  ctx: ParseContext,
+  origin: ts.Node | undefined,
+  path?: readonly ts.Type[],
+  parts: readonly ts.Type[] = type.isUnionOrIntersection() ? type.types : [type],
+): AnnotatedSchemaNode | undefined {
+  if (!type.isUnion() && isContradiction(type, parts)) return primitive('never');
+
+  // Parts can contradict each other, and Valibot's types express that differently
+  const hasConflict = type.getProperties().some((property) => {
+    const { flags } = ctx.checker.getTypeOfSymbol(property);
+    if (flags & (ts.TypeFlags.Never | ts.TypeFlags.Undefined)) return true;
+    if (!ctx.exactOptionalPropertyTypes || property.flags & ts.SymbolFlags.Optional) return false;
+    return parts.some(
+      (part) => (part.getProperty(property.getName())?.flags ?? 0) & ts.SymbolFlags.Optional,
+    );
+  });
+  if (hasConflict) ctx.current.hasUnverifiableType = true;
+
+  const isStrict = ctx.objectMode === 'strictObject' || parts.some((part) => isClosed(part, ctx));
+  if (!isStrict || !canMerge(type, ctx)) return undefined;
+
+  const branches = type.isUnion() ? type.types : [type];
+  return createUnion(
+    branches.map((branch) =>
+      convertObjectProperties(branch, ctx, origin, [...(path ?? []), branch], 'strictObject'),
+    ),
+  );
+}
+
+/** True for types whose properties say everything about them. */
+function canMerge(type: ts.Type, ctx: ParseContext): boolean {
+  if (type.isUnionOrIntersection()) return type.types.every((part) => canMerge(part, ctx));
+  const symbol = type.getSymbol();
+  const isInstance =
+    symbol &&
+    symbol.flags & ts.SymbolFlags.Value &&
+    symbol.declarations?.some((d) => ctx.isGlobalTypesFile(d.getSourceFile()));
+  return (
+    Boolean(type.flags & ts.TypeFlags.Object) &&
+    !isInstance &&
+    !ctx.checker.isArrayType(type) &&
+    !ctx.checker.isTupleType(type) &&
+    type.getCallSignatures().length === 0 &&
+    type.getConstructSignatures().length === 0
+  );
+}
+
+/** True when a part of a type is an object marked with `@strict`. */
+function isClosed(type: ts.Type, ctx: ParseContext): boolean {
+  for (const symbol of [type.aliasSymbol, type.getSymbol()]) {
+    for (const declaration of symbol?.declarations ?? []) {
+      // `v.partial` and others keep the mode of the object they are applied to
+      if (symbol === type.aliasSymbol && ctx.isGlobalTypesFile(declaration.getSourceFile())) {
+        const [target] = type.aliasTypeArguments ?? [];
+        if (target && isClosed(target, ctx)) return true;
+      } else if (parseJSDoc(declaration).objectModeOverride === 'strictObject') {
+        return true;
+      }
+    }
+  }
+  return type.isUnionOrIntersection() && type.types.some((part) => isClosed(part, ctx));
 }
 
 /** Reuse the schema of a local declaration instead of expanding its type again. */
@@ -121,6 +216,7 @@ function convertPrimitive(
 ): AnnotatedSchemaNode | undefined {
   const { flags } = type;
   if (flags & ts.TypeFlags.Never) return primitive('never');
+  if (isUnresolved(type)) return createUnresolvedSchema(ctx, origin);
   if (flags & ts.TypeFlags.Any) return primitive('any');
   if (flags & ts.TypeFlags.Unknown) return primitive('unknown');
   if (flags & ts.TypeFlags.Void) return primitive('void');
@@ -142,16 +238,33 @@ function convertPrimitive(
     return createAnnotated({ kind: 'literal', value: ctx.checker.typeToString(type) === 'true' });
   }
   if (flags & ts.TypeFlags.BigIntLiteral) {
-    const { negative, base10Value } = (type as ts.BigIntLiteralType).value;
-    return createAnnotated({
-      kind: 'literal',
-      value: BigInt(`${negative ? '-' : ''}${base10Value}`),
-    });
+    return createAnnotated({ kind: 'literal', value: getBigIntValue(type)! });
   }
   if (flags & (ts.TypeFlags.TemplateLiteral | ts.TypeFlags.StringMapping)) {
     return createTemplateLiteralSchema(type, ctx, origin);
   }
   return undefined;
+}
+
+/** TypeScript uses a separate `any` for names it can't find. */
+export function isUnresolved(type: ts.Type): boolean {
+  const { intrinsicName } = type as { intrinsicName?: string };
+  return Boolean(type.flags & ts.TypeFlags.Any) && intrinsicName === 'error';
+}
+
+export function createUnresolvedSchema(
+  ctx: ParseContext,
+  node: ts.Node | undefined,
+): AnnotatedSchemaNode {
+  const name = node && ts.isTypeNode(node) ? getTypeName(node) : undefined;
+  const message = name
+    ? `Could not resolve the type "${name}".`
+    : 'Could not resolve a type that is used here.';
+  return handleUnsupported(ctx, node, 'UNRESOLVED_TYPE_REF', message);
+}
+
+function getTypeName(node: ts.TypeNode): string {
+  return (ts.isTypeReferenceNode(node) ? node.typeName : node).getText();
 }
 
 function convertSymbol(ctx: ParseContext, flags: ts.TypeFlags): AnnotatedSchemaNode {
@@ -317,11 +430,42 @@ function convertGlobalObject(
       break;
   }
 
-  if (symbol.flags & ts.SymbolFlags.Value && !NON_INSTANCE_GLOBALS.has(name)) {
+  // Methods and other members have a symbol in these files too
+  if (!(symbol.flags & (ts.SymbolFlags.Class | ts.SymbolFlags.Interface))) return undefined;
+  if (NON_INSTANCE_GLOBALS.has(name)) return undefined;
+  if (isGlobalClass(type, symbol, ctx)) {
     ctx.current.isNarrowed = true;
     return createAnnotated({ kind: 'instance', className: name });
   }
+  if (symbol.flags & ts.SymbolFlags.Class) {
+    return handleUnsupported(
+      ctx,
+      origin,
+      'UNSUPPORTED_CLASS',
+      `The class "${name}" is not available globally, so its instances are not checked.`,
+    );
+  }
   return undefined;
+}
+
+/** True when generated code can use `instanceof` with the class without importing it. */
+function isGlobalClass(type: ts.Type, symbol: ts.Symbol, ctx: ParseContext): boolean {
+  const { checker } = ctx;
+  const { resolveName } = checker as unknown as {
+    resolveName: (
+      name: string,
+      location: undefined,
+      meaning: ts.SymbolFlags,
+      excludeGlobals: boolean,
+    ) => ts.Symbol | undefined;
+  };
+  const value = resolveName(symbol.getName(), undefined, ts.SymbolFlags.Value, false);
+  if (!value) return false;
+  // Namespace-like objects such as `Math` have no instances
+  if (checker.getTypeOfSymbol(value).getConstructSignatures().length === 0) return false;
+  // Node.js modules export some globals again, such as `URL` from `node:url`
+  const instance = checker.getDeclaredTypeOfSymbol(value);
+  return value === symbol || checker.isTypeAssignableTo(type, instance);
 }
 
 /** Convert any object-like type, including intersections, to one flat object schema. */
@@ -330,6 +474,7 @@ export function convertObjectProperties(
   ctx: ParseContext,
   origin: ts.Node | undefined,
   path: readonly ts.Type[] = [type],
+  mode: ParseContext['objectMode'] = ctx.objectMode,
 ): AnnotatedSchemaNode {
   const { checker } = ctx;
   const properties = type.getProperties();
@@ -361,21 +506,24 @@ export function convertObjectProperties(
     const isOptional = Boolean(property.flags & ts.SymbolFlags.Optional);
     let schema = convertTsType(propertyType, ctx, declaration ?? origin, path);
 
+    const hasJSDoc = declaration && ts.isPropertySignature(declaration);
+    const jsdoc = hasJSDoc ? parseJSDoc(declaration) : undefined;
+    if (jsdoc) applyJSDoc(schema, jsdoc, propertyType, ctx, declaration!);
+
     if (
       isOptional &&
       !(ctx.exactOptionalPropertyTypes && hasExplicitUndefined(propertyType, checker))
     ) {
-      schema = withoutUndefined(schema);
+      // An exact optional `never` is only known by its missing value
+      const isMissing = ctx.exactOptionalPropertyTypes && isPrimitive(schema, 'undefined');
+      schema = isMissing ? primitive('never') : withoutUndefined(schema);
     }
-
-    const hasJSDoc = declaration && ts.isPropertySignature(declaration);
-    const jsdoc = hasJSDoc ? parseJSDoc(declaration) : undefined;
-    if (jsdoc) applyJSDoc(schema, jsdoc, propertyType, ctx, declaration!);
 
     entries.push(
       createProperty(ctx, {
         name,
         schema,
+        type: propertyType,
         isOptional,
         isReadonly: Boolean(modifiers & ts.ModifierFlags.Readonly),
         comment: jsdoc?.comment,
@@ -386,13 +534,13 @@ export function convertObjectProperties(
 
   const rest = createIndexSchema(
     indexInfos.map((info) => ({
-      isString: Boolean(info.keyType.flags & ts.TypeFlags.String),
+      keyType: info.keyType,
       schema: convertTsType(info.type, ctx, info.declaration ?? origin, path),
     })),
     ctx,
     origin,
   );
-  return createObject(entries, rest, ctx.objectMode);
+  return createObject(entries, rest, mode);
 }
 
 function warnPrivateMember(ctx: ParseContext, node: ts.Node | undefined, name: string): void {
@@ -423,6 +571,7 @@ export function createProperty(
   property: {
     name: string;
     schema: AnnotatedSchemaNode;
+    type: ts.Type;
     isOptional: boolean;
     isReadonly: boolean;
     comment?: string | undefined;
@@ -436,7 +585,15 @@ export function createProperty(
     ...(defaultValue ? { defaultValue } : {}),
   });
   if (defaultValue) ctx.current.hasDefault = true;
-  if (isReadonly) markReadonly(ctx, schema);
+  // Valibot makes an `unknown` property optional in the output, even with a default
+  if (defaultValue && property.type.flags & ts.TypeFlags.Unknown) {
+    ctx.current.hasUnverifiableType = true;
+  }
+  if (isReadonly) {
+    const effect = getReadonlyEffect(property.type, ctx);
+    if (effect !== 'changes-value') markReadonly(ctx, schema);
+    if (effect !== 'exact') ctx.current.hasLooseReadonly = true;
+  }
   return {
     name,
     optional: isOptional,
@@ -446,14 +603,41 @@ export function createProperty(
   };
 }
 
+/**
+ * `v.readonly()` marks the property as readonly, but it also makes the value itself `Readonly`.
+ * That is harmless for plain objects, and wrong for arrays, maps, functions, and others.
+ */
+function getReadonlyEffect(
+  type: ts.Type,
+  ctx: ParseContext,
+): 'exact' | 'readonly-object' | 'changes-value' {
+  if (type.isUnion()) {
+    const effects = new Set(type.types.map((part) => getReadonlyEffect(part, ctx)));
+    if (effects.has('changes-value')) return 'changes-value';
+    return effects.has('readonly-object') ? 'readonly-object' : 'exact';
+  }
+  if (type.flags & (ts.TypeFlags.Any | ts.TypeFlags.Unknown)) return 'changes-value';
+  if (type.flags & ts.TypeFlags.NonPrimitive) return 'readonly-object';
+  if (!(type.flags & (ts.TypeFlags.Object | ts.TypeFlags.Intersection))) return 'exact';
+  const isDate = type.getSymbol()?.getName() === 'Date';
+  return isDate || canMerge(type, ctx) ? 'readonly-object' : 'changes-value';
+}
+
 /** Merge index signatures into one value schema, since object keys are strings at runtime. */
 export function createIndexSchema(
-  signatures: { isString: boolean; schema: AnnotatedSchemaNode }[],
+  signatures: { keyType: ts.Type; schema: AnnotatedSchemaNode }[],
   ctx: ParseContext,
   node: ts.Node | undefined,
 ): AnnotatedSchemaNode | undefined {
-  if (signatures.length === 0) return undefined;
-  if (!signatures.every(({ isString }) => isString)) {
+  const hasKeys = (type: ts.Type, flags: ts.TypeFlags) =>
+    (type.isUnion() ? type.types : [type]).some((part) => part.flags & flags);
+
+  const checked = signatures.filter(({ keyType }) => hasKeys(keyType, ~ts.TypeFlags.ESSymbolLike));
+  if (checked.length < signatures.length) warnSymbolKey(ctx, node);
+  if (checked.length === 0) return undefined;
+
+  const stringSignature = checked.find(({ keyType }) => hasKeys(keyType, ts.TypeFlags.String));
+  if (!checked.every(({ keyType }) => hasKeys(keyType, ts.TypeFlags.String))) {
     ctx.current.isNarrowed = true;
     warn(
       ctx,
@@ -462,8 +646,7 @@ export function createIndexSchema(
       'Number and template literal keys are not checked, because object keys are strings at runtime.',
     );
   }
-  const stringSignature = signatures.find(({ isString }) => isString);
-  return stringSignature?.schema ?? createUnion(signatures.map(({ schema }) => schema));
+  return stringSignature?.schema ?? createUnion(checked.map(({ schema }) => schema));
 }
 
 export function createObject(
@@ -521,7 +704,13 @@ function withoutUndefined(schema: AnnotatedSchemaNode): AnnotatedSchemaNode {
   if (schema.node.kind !== 'union') return schema;
   const options = schema.node.options.filter((option) => !isPrimitive(option, 'undefined'));
   if (options.length === 0) return schema;
-  return options.length === 1 ? options[0]! : { ...schema, node: { ...schema.node, options } };
+  if (options.length > 1) return { ...schema, node: { ...schema.node, options } };
+  const [option] = options;
+  return {
+    ...option!,
+    actions: [...option!.actions, ...schema.actions],
+    ...(schema.metadata ? { metadata: { ...option!.metadata, ...schema.metadata } } : {}),
+  };
 }
 
 function hasExplicitUndefined(type: ts.Type, checker: ts.TypeChecker): boolean {

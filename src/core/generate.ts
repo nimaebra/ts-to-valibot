@@ -3,10 +3,11 @@ import { emitValibotFile, getReferenceKey } from './emitter/emit-file';
 import type { ParsedDeclaration, ParsedFile } from './ir';
 import { defaultGetSchemaName, isValidIdentifier } from './naming';
 import { parseFile } from './parser/parse-file';
-import { analyzeDependencyGraph } from './passes/dependency-graph';
+import { analyzeDependencyGraph, propagateFlags } from './passes/dependency-graph';
 import { type PlannedImports, planImports } from './passes/imports-pass';
 import { runObjectPass } from './passes/object-pass';
 import { runUnionPass } from './passes/union-pass';
+import { runUnionOrderPass } from './passes/union-order-pass';
 import { runVariantPass } from './passes/variant-pass';
 import {
   createSourceProgram,
@@ -60,7 +61,10 @@ export function generate(options: GenerateOptions): GenerateResult {
       ),
     );
   });
+  // The object pass can find more schemas that can't be verified
+  propagateFlags(ordered, parsedFile);
   runVariantPass(parsedFile, options.useVariant ?? true);
+  runUnionOrderPass(parsedFile);
 
   const plannedImports = planImports(ordered);
   const schemas = ordered.map((declaration) =>
@@ -82,6 +86,18 @@ export function generate(options: GenerateOptions): GenerateResult {
       headerComment: options.headerComment,
       ...(mapSchemaModule ? { mapSchemaModule } : {}),
     });
+
+  if (schemas.length === 0 && sourceErrors.length === 0) {
+    warnings.push(
+      createDiagnostic(
+        'warning',
+        'NO_SCHEMAS',
+        'No schemas were generated. Schemas are made from top-level types, interfaces, and enums ' +
+          'that are exported and not generic; classes, namespaces, and re-exports are skipped.',
+        { file: sourceFile.fileName },
+      ),
+    );
+  }
 
   // These errors already break the generated file, so type errors would only repeat them
   const isBroken = sourceErrors.length > 0 || nameErrors.length > 0;
@@ -132,6 +148,7 @@ function createSchemaInfo(declaration: ParsedDeclaration, schemaName: string): G
     ...(declaration.hasDefault ? { hasDefault: true } : {}),
     ...(declaration.hasUnverifiableType ? { hasUnverifiableType: true } : {}),
     ...(declaration.hasReadonly ? { hasReadonly: true } : {}),
+    ...(declaration.hasLooseReadonly ? { hasLooseReadonly: true } : {}),
     ...(declaration.isNarrowed ? { isNarrowed: true } : {}),
   };
 }

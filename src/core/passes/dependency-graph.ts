@@ -134,8 +134,14 @@ function markLazyRefs(annotated: AnnotatedSchemaNode, ownScc: Set<string>): void
  * A schema that references another one inherits its verification limits:
  * a default inside `Address` also makes the input and output of `User` differ.
  */
-function propagateFlags(declarations: ParsedDeclaration[], parsedFile: ParsedFile): void {
-  const flags = ['hasUnverifiableType', 'hasDefault', 'hasReadonly', 'isNarrowed'] as const;
+export function propagateFlags(declarations: ParsedDeclaration[], parsedFile: ParsedFile): void {
+  const flags = [
+    'hasUnverifiableType',
+    'hasDefault',
+    'hasReadonly',
+    'hasLooseReadonly',
+    'isNarrowed',
+  ] as const;
   let changed = true;
   while (changed) {
     changed = false;

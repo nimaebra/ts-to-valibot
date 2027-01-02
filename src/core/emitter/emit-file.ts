@@ -70,19 +70,25 @@ function emitDeclaration(
   options: EmitFileOptions,
 ): string {
   let annotation = '';
+  let cast = '';
   if (declaration.isRecursive) {
     const genericSchema = ctx.tracker.useType('GenericSchema');
     // A type that isn't exported can't be named in the generated file
     const type = declaration.exportName ? ctx.getSourceName(declaration.name) : 'any';
     const hasDifferentInput = declaration.hasDefault || declaration.hasReadonly;
     annotation = `: ${genericSchema}<${hasDifferentInput ? 'any, ' : ''}${type}>`;
+    // The annotation must still match when a part is only checked approximately, and Valibot's
+    // types for loose objects with defaults are too complex to compare
+    const isApproximate =
+      declaration.hasUnverifiableType || (declaration.isNarrowed && declaration.hasDefault);
+    if (isApproximate && type !== 'any') cast = ` as ${genericSchema}<any>`;
   }
 
   const comment = options.keepComments && declaration.comment ? `${declaration.comment}\n` : '';
   const exportKeyword = declaration.exportName ? 'export ' : '';
   const name = options.getSchemaName(declaration.name);
   const expression = emitAnnotatedNode(declaration.schema, ctx);
-  return `${comment}${exportKeyword}const ${name}${annotation} = ${expression};`;
+  return `${comment}${exportKeyword}const ${name}${annotation} = ${expression}${cast};`;
 }
 
 function renderExternalImports(

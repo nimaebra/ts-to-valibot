@@ -9,9 +9,10 @@ import {
   type RefNode,
   createAnnotated,
   getChildren,
+  primitive,
 } from '../ir';
 import type { Diagnostic, EnumStrategy, ObjectMode, UnsupportedFallback } from '../types';
-import { applyJSDoc } from './apply-jsdoc';
+import { applyJSDoc, applyMetadata } from './apply-jsdoc';
 import {
   type LocalDeclaration,
   type ParseContext,
@@ -85,6 +86,7 @@ export function parseFile(options: ParseFileOptions): ParseFileResult {
         hasUnverifiableType: false,
         hasDefault: false,
         hasReadonly: false,
+        hasLooseReadonly: false,
         isNarrowed: false,
       },
     };
@@ -224,12 +226,13 @@ function indexImports(options: ParseFileOptions): Map<string, ExternalImportInfo
     const resolved = options.resolveImportPath?.(moduleSpecifier, sourceFile.fileName);
 
     for (const element of bindings.elements) {
+      const importedName = element.propertyName?.text ?? element.name.text;
       const symbol = checker.getSymbolAtLocation(element.name);
       const target =
         symbol && symbol.flags & ts.SymbolFlags.Alias ? checker.getAliasedSymbol(symbol) : symbol;
       const type = target && checker.getDeclaredTypeOfSymbol(target);
       imports.set(element.name.text, {
-        importedName: element.propertyName?.text ?? element.name.text,
+        importedName,
         moduleSpecifier,
         isObject: Boolean(
           type &&
@@ -256,10 +259,10 @@ function parseDeclaration(
   const { jsdoc } = documented;
 
   const schema = parseSchema(local, jsdoc, ctx, options);
+  const type = ctx.current.type ?? ctx.checker.getAnyType();
   if (local.kind === 'enum' || local.kind === 'constEnum') {
-    if (jsdoc.metadata) schema.metadata = jsdoc.metadata;
+    applyMetadata(schema, jsdoc, type, ctx, documented.statement);
   } else {
-    const type = ctx.current.type ?? ctx.checker.getAnyType();
     applyJSDoc(schema, jsdoc, type, ctx, documented.statement);
   }
 
@@ -276,6 +279,7 @@ function parseDeclaration(
     hasUnverifiableType: current.hasUnverifiableType,
     hasDefault: current.hasDefault,
     hasReadonly: current.hasReadonly,
+    hasLooseReadonly: current.hasLooseReadonly,
     // Loose objects are typed with an extra index signature
     isNarrowed: current.isNarrowed || hasLooseObject(schema),
     dependencies: current.dependencies,
@@ -296,6 +300,7 @@ function parseSchema(
   options: ParseFileOptions,
 ): AnnotatedSchemaNode {
   const [statement] = local.statements;
+  if (ctx.current.type && ctx.current.type.flags & ts.TypeFlags.Never) return primitive('never');
   if (ts.isTypeAliasDeclaration(statement!)) return parseTypeNode(statement.type, ctx);
   if (ts.isEnumDeclaration(statement!)) return parseEnum(local, ctx, options);
 

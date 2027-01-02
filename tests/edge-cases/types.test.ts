@@ -1,4 +1,5 @@
 import path from 'node:path';
+import * as v from 'valibot';
 import { describe, expect, it } from 'vitest';
 import { generate } from '../../src/core/generate';
 import type { GenerateOptions } from '../../src/core/types';
@@ -364,6 +365,7 @@ const CASES: TypeCase[] = [
         b: Uint8Array; u: URL; r: RegExp; f: File; bl: Blob; e: Error; d: Date; o: object;
       }
     `,
+    warnings: ['OBJECT_TYPE_APPROX'],
     schemas: {
       aSchema: {
         valid: [
@@ -421,6 +423,7 @@ const CASES: TypeCase[] = [
         a: any; u: unknown; b: bigint; s: symbol; v: void; n?: never; t: true; o: {};
       }
     `,
+    warnings: ['OBJECT_TYPE_APPROX'],
     schemas: {
       aSchema: {
         valid: [{ a: 1, u: 1, b: 1n, s: Symbol('a'), v: undefined, t: true, o: {} }],
@@ -712,6 +715,145 @@ const CASES: TypeCase[] = [
       aSchema: { valid: [{ flag: null, both: 'a' }], invalid: [{ flag: 1, both: 'a' }] },
     },
   },
+
+  // Readonly
+  {
+    name: 'readonly properties with mutable values',
+    source: `
+      type Tags = string[];
+      export interface A {
+        readonly a: string[]; readonly t: [string, number]; readonly m: Map<string, 1>;
+        readonly s?: Set<1> | null; readonly x: Tags; readonly u: unknown; readonly o: { a: 1 };
+      }
+    `,
+    schemas: {
+      aSchema: {
+        valid: [{ a: [''], t: ['', 1], m: new Map([['', 1]]), s: null, x: [], u: 1, o: { a: 1 } }],
+        invalid: [{ a: [1], t: ['', 1], m: new Map(), x: [], u: 1, o: { a: 1 } }],
+      },
+    },
+  },
+
+  // Recursive types with parts that can't be checked exactly
+  {
+    name: 'recursive types with approximated parts',
+    source: `
+      enum Secret { A = 'a' }
+      export interface A {
+        next?: A; id: \`x-\${string}\`; brand: string & { __b: 1 }; secret: Secret;
+      }
+    `,
+    warnings: ['BRANDED_TYPE_APPROX', 'ENUM_NOT_EXPORTED', 'TEMPLATE_LITERAL_APPROX'],
+    schemas: {
+      aSchema: {
+        valid: [{ id: 'x-1', brand: '', secret: 'a', next: { id: 'x-', brand: '', secret: 'a' } }],
+        invalid: [
+          { id: 'y', brand: '', secret: 'a' },
+          { id: 'x-', brand: '', secret: 'b' },
+        ],
+      },
+    },
+  },
+  {
+    name: 'types that depend on a utility type applied to itself',
+    source: `
+      export interface A { id: string; readonly p?: Pick<A, 'id'> }
+      export interface B extends A { b: 1 }
+      export type C = Omit<A, 'id'>;
+    `,
+    warnings: ['RECURSIVE_UTILITY'],
+    schemas: {
+      aSchema: { valid: [{ id: '' }], invalid: [{}] },
+      bSchema: { valid: [{ id: '', b: 1 }], invalid: [{ id: '' }] },
+      cSchema: { valid: [{}], invalid: [1] },
+    },
+  },
+
+  // Intersections of closed objects
+  {
+    name: 'intersections with @strict objects',
+    source: `
+      /** @strict */ export interface A { a: 1 }
+      /** @strict */ export interface B { b: 1 }
+      export type C = A & B;
+      export type D = A & { d: 1 };
+      export type E = Partial<A> & { e: 1 };
+      type Merge<T> = T & { m: 1 };
+      export type F = Merge<A>;
+    `,
+    schemas: {
+      cSchema: { valid: [{ a: 1, b: 1 }], invalid: [{ a: 1 }, { a: 1, b: 1, c: 1 }] },
+      dSchema: { valid: [{ a: 1, d: 1 }], invalid: [{ d: 1 }, { a: 1, d: 1, e: 1 }] },
+      eSchema: { valid: [{ e: 1 }, { a: 1, e: 1 }], invalid: [{ a: 1 }] },
+      fSchema: { valid: [{ a: 1, m: 1 }], invalid: [{ a: 1 }] },
+    },
+  },
+  {
+    name: 'closed intersections with unions',
+    source: `
+      export type A = { k: 'a' } & ({ b: 1 } | { c: 2 });
+      export type N = { a: 1 } & { a: 2 };
+    `,
+    options: { objectMode: 'strictObject' },
+    schemas: {
+      aSchema: {
+        valid: [
+          { k: 'a', b: 1 },
+          { k: 'a', c: 2 },
+        ],
+        invalid: [{ k: 'a' }, { b: 1 }],
+      },
+      nSchema: { invalid: [{}, { a: 1 }] },
+    },
+  },
+  {
+    name: 'branded primitives in mapped types',
+    source: "export type A = { [K in 'a' | 'b']: string & { __brand: K } };",
+    warnings: ['BRANDED_TYPE_APPROX'],
+    schemas: { aSchema: { valid: [{ a: '', b: '' }], invalid: [{ a: '', b: 1 }] } },
+  },
+  {
+    name: 'NonNullable of only nullish types and unknown',
+    source: 'export type A = { n?: NonNullable<null>; u: NonNullable<unknown> };',
+    schemas: { aSchema: { valid: [{ u: 1 }], invalid: [{ u: null }, { n: null, u: 1 }] } },
+  },
+  {
+    name: 'Required with properties that may be undefined',
+    source: 'interface A { a: string | undefined; b?: 1 } export type R = Required<A>;',
+    schemas: { rSchema: { valid: [{ a: undefined, b: 1 }], invalid: [{ a: '' }, { b: 1 }] } },
+  },
+  {
+    name: 'symbol index signatures',
+    source: 'export type A = { [key: symbol]: string; a: 1 };',
+    warnings: ['SYMBOL_KEY_IGNORED'],
+    schemas: { aSchema: { valid: [{ a: 1 }, { a: 1, b: 2 }], invalid: [{ a: 2 }] } },
+  },
+  {
+    name: 'classes from Node.js modules',
+    source: `
+      import type { Server } from 'node:http';
+      import type { URL as NodeURL } from 'node:url';
+      export interface A { s: Server; u: NodeURL; b: Buffer }
+    `,
+    // Node.js types are found through the project's tsconfig.json
+    options: { sourceFilePath: path.resolve('src/models.ts') },
+    warnings: ['UNSUPPORTED_CLASS'],
+    schemas: {
+      aSchema: {
+        valid: [{ s: 1, u: new URL('https://example.com'), b: Buffer.from('') }],
+        invalid: [{ s: 1, u: '', b: Buffer.from('') }],
+      },
+    },
+  },
+  {
+    name: 'types that cannot be resolved',
+    source: `
+      import type { Any } from './missing';
+      export interface A { q: Missing.Type; i: Missing['x']; m: import('./nope').X; a: Any; n: any }
+    `,
+    warnings: Array.from({ length: 4 }, () => 'UNRESOLVED_TYPE_REF'),
+    schemas: { aSchema: { valid: [{ q: 1, i: 1, m: 1, a: 1, n: 1 }], invalid: [1] } },
+  },
 ];
 
 describe.each([
@@ -754,8 +896,45 @@ describe.each<[string, Partial<GenerateOptions>]>([
   });
 });
 
+it('keeps every property when a smaller union member comes first', () => {
+  const { schemas } = generateModule(`
+    export interface A { a: string }
+    export interface B extends A { b: number }
+    export type U = A | B | { c: 1 } | (B & { d: 1 }) | Pick<B, 'a'>;
+  `);
+  const value = { a: '', b: 1, d: 1 };
+  expect(v.parse(schemas.uSchema!, value)).toEqual(value);
+  expect(v.parse(schemas.uSchema!, { a: '', b: 1 })).toEqual({ a: '', b: 1 });
+  expect(v.parse(schemas.uSchema!, { a: '', b: '' })).toEqual({ a: '' });
+});
+
 it.each(['x.ts', 'x.tsx', 'x.mts', 'x.cts', 'x.d.ts', 'x.d.mts'])('verifies %s files', (file) => {
   const sourceText = 'export interface A { a: string; next?: A }';
   const sourceFilePath = path.resolve(file);
   expect(generate({ sourceText, sourceFilePath })).toMatchObject({ errors: [], warnings: [] });
+});
+
+it.each([
+  "export type { ObjectMode } from './src/core/types';",
+  'export class A { a = 1 }',
+  'export namespace N { export type A = 1 }',
+  'type Hidden = 1;',
+])('warns when a file has nothing to generate: %s', (sourceText) => {
+  const { warnings } = generate({ sourceText, sourceFilePath: path.resolve('x.ts') });
+  expect(warnings.map(({ code }) => code)).toEqual(['NO_SCHEMAS']);
+});
+
+it('reports unresolved types as errors when unsupported types are errors', () => {
+  const { errors } = generate({
+    sourceText: 'export interface A { a: Missing.Type }',
+    unsupportedFallback: 'error',
+  });
+  expect(errors).toMatchObject([
+    { code: 'UNRESOLVED_TYPE_REF', message: 'Could not resolve the type "Missing.Type".' },
+  ]);
+});
+
+it('ignores readonly differences that Valibot cannot express in strict mode', () => {
+  const sourceText = 'export interface A { readonly a: string; readonly b: string[]; c: 1 }';
+  expect(generate({ sourceText, validationMode: 'strict' }).errors).toEqual([]);
 });

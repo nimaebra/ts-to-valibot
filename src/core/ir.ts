@@ -167,6 +167,8 @@ export interface ParsedDeclaration {
   hasUnverifiableType: boolean;
   hasDefault: boolean;
   hasReadonly: boolean;
+  /** `readonly` differs between the schema and the source type, which only matters in strict mode */
+  hasLooseReadonly: boolean;
   /** The inferred schema type is assignable to the source type, but not the reverse */
   isNarrowed: boolean;
   /** Local declaration names this declaration references */

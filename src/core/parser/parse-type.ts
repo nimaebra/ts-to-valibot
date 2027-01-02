@@ -1,26 +1,29 @@
 import ts from 'typescript';
 import { type AnnotatedSchemaNode, createAnnotated, primitive } from '../ir';
 import type { ObjectPropertyNode, RefNode } from '../ir';
-import { applyJSDoc, resolveDefault } from './apply-jsdoc';
+import { applyJSDoc, applyMetadata, resolveDefault } from './apply-jsdoc';
 import {
   type ParseContext,
   createEnumMemberSchema,
   createFunctionSchema,
-  handleUnsupported,
   markReadonly,
   warn,
 } from './context';
 import { peelNullish } from './optionality';
 import { parseJSDoc } from './parse-jsdoc';
 import {
-  convertObjectProperties,
   convertTsType,
+  createBrandedSchema,
   createIndexSchema,
   createNonPrimitiveSchema,
   createObject,
   createOptionalTupleItem,
   createProperty,
   createUnion,
+  createUnresolvedSchema,
+  isPrimitiveType,
+  isUnresolved,
+  mergeIntersection,
   warnCallSignature,
   warnSymbolKey,
 } from './type-checker';
@@ -49,6 +52,12 @@ export function parseTypeNode(typeNode: ts.TypeNode, ctx: ParseContext): Annotat
     case ts.SyntaxKind.NeverKeyword:
       return primitive('never');
     case ts.SyntaxKind.ObjectKeyword:
+      warn(
+        ctx,
+        typeNode,
+        'OBJECT_TYPE_APPROX',
+        'Every "object" is checked as a record, so arrays and class instances are copied to plain objects.',
+      );
       return createNonPrimitiveSchema(ctx);
     default:
       break;
@@ -65,6 +74,10 @@ export function parseTypeNode(typeNode: ts.TypeNode, ctx: ParseContext): Annotat
     return markReadonly(ctx, parseTypeNode(typeNode.type, ctx));
   }
   if (ts.isTupleTypeNode(typeNode)) return parseTuple(typeNode, ctx);
+  if (ts.isTypeLiteralNode(typeNode) && typeNode.members.length === 0) {
+    const message = 'The type "{}" is checked as an object, so other values are rejected.';
+    warn(ctx, typeNode, 'OBJECT_TYPE_APPROX', message);
+  }
   if (ts.isTypeLiteralNode(typeNode)) return parseMembers(typeNode.members, ctx, ctx.objectMode);
   if (ts.isUnionTypeNode(typeNode)) {
     return createUnion(typeNode.types.map((part) => parseTypeNode(part, ctx)));
@@ -87,36 +100,22 @@ function parseIntersection(
   const type = ctx.checker.getTypeFromTypeNode(typeNode);
   if (type.flags & ts.TypeFlags.Never) return primitive('never');
 
-  // Branded primitives: the brand only exists at compile time
   const parts = typeNode.types.map((part) => ({
     part,
     type: ctx.checker.getTypeFromTypeNode(part),
   }));
   const primitives = parts.filter(({ type: partType }) => isPrimitiveType(partType));
   if (primitives.length > 0) {
-    ctx.current.hasUnverifiableType = true;
-    warn(ctx, typeNode, 'BRANDED_TYPE_APPROX', 'The brand of a branded type is not checked.');
-    return parseTypeNode(primitives[0]!.part, ctx);
+    return createBrandedSchema(ctx, typeNode, parseTypeNode(primitives[0]!.part, ctx));
   }
 
-  // Closed objects reject each other's keys, so merge them into one object
-  if (ctx.objectMode === 'strictObject' && !type.isUnion()) {
-    return convertObjectProperties(type, ctx, typeNode);
-  }
+  const partTypes = parts.map(({ type: partType }) => partType);
+  const merged = mergeIntersection(type, ctx, typeNode, undefined, partTypes);
+  if (merged) return merged;
   return createAnnotated({
     kind: 'intersection',
     options: typeNode.types.map((part) => parseTypeNode(part, ctx)),
   });
-}
-
-function isPrimitiveType(type: ts.Type): boolean {
-  const flags =
-    ts.TypeFlags.StringLike |
-    ts.TypeFlags.NumberLike |
-    ts.TypeFlags.BigIntLike |
-    ts.TypeFlags.BooleanLike |
-    ts.TypeFlags.ESSymbolLike;
-  return Boolean(type.flags & flags) && !(type.flags & ts.TypeFlags.EnumLike);
 }
 
 function parseTuple(node: ts.TupleTypeNode, ctx: ParseContext): AnnotatedSchemaNode {
@@ -160,14 +159,13 @@ export function parseMembers(
 ): AnnotatedSchemaNode {
   // Merged interfaces and method overloads can repeat a key
   const entries = new Map<string, ObjectPropertyNode>();
-  const indexSignatures: { isString: boolean; schema: AnnotatedSchemaNode }[] = [];
+  const indexSignatures: { keyType: ts.Type; schema: AnnotatedSchemaNode }[] = [];
   let callSignature: ts.TypeElement | undefined;
 
   for (const member of members) {
     if (ts.isIndexSignatureDeclaration(member)) {
-      const keyType = member.parameters[0]!.type;
       indexSignatures.push({
-        isString: keyType?.kind === ts.SyntaxKind.StringKeyword,
+        keyType: ctx.checker.getTypeAtLocation(member.parameters[0]!),
         schema: parseTypeNode(member.type, ctx),
       });
       continue;
@@ -200,10 +198,12 @@ function parseMember(member: ts.TypeElement, name: string, ctx: ParseContext): O
 
   if (ts.isMethodSignature(member)) {
     const schema = createFunctionSchema(ctx, member);
-    if (jsdoc.metadata) schema.metadata = jsdoc.metadata;
+    const type = ctx.checker.getTypeAtLocation(member);
+    applyMetadata(schema, jsdoc, type, ctx, member);
     return createProperty(ctx, {
       name,
       schema,
+      type,
       isOptional,
       isReadonly: false,
       comment: jsdoc.comment,
@@ -218,6 +218,7 @@ function parseMember(member: ts.TypeElement, name: string, ctx: ParseContext): O
   return createProperty(ctx, {
     name,
     schema,
+    type,
     isOptional,
     isReadonly: hasModifier(member, ts.SyntaxKind.ReadonlyKeyword),
     comment: jsdoc.comment,
@@ -265,14 +266,7 @@ function parseTypeReference(
   }
 
   const type = ctx.checker.getTypeFromTypeNode(typeNode);
-  if (type.flags & ts.TypeFlags.Any) {
-    return handleUnsupported(
-      ctx,
-      typeNode,
-      'UNRESOLVED_TYPE_REF',
-      `Could not resolve the type "${name}".`,
-    );
-  }
+  if (isUnresolved(type)) return createUnresolvedSchema(ctx, typeNode);
   return convertTsType(type, ctx, typeNode);
 }
 
@@ -319,14 +313,21 @@ function parseBuiltInReference(
     case 'Readonly':
       return markReadonly(ctx, parseTypeNode(first, ctx));
     case 'NonNullable': {
+      const type = ctx.checker.getTypeFromTypeNode(typeNode);
+      if (type.flags & ts.TypeFlags.Never) return primitive('never');
       const { inner, hasNull, hasUndefined } = peelNullish(parseTypeNode(first, ctx));
-      if (hasNull || hasUndefined || inner.node.kind !== 'ref') return inner;
+      const isUnknown = ctx.checker.getTypeFromTypeNode(first).flags & ts.TypeFlags.Unknown;
+      // Valibot types this as `unknown` without `null`, which TypeScript writes as `{}`
+      if (isUnknown) ctx.current.hasUnverifiableType = true;
+      else if (hasNull || hasUndefined || inner.node.kind !== 'ref') return inner;
       return createAnnotated({ kind: 'wrapper', wrapper: 'nonNullish', inner });
     }
     case 'Partial':
     case 'Required':
       // `v.partial` can't express exact optional keys, and neither works on unions
       if (ctx.exactOptionalPropertyTypes || !isPlainObject(first, ctx)) return undefined;
+      // `v.required` would reject `undefined` for these too
+      if (name === 'Required' && hasRequiredUndefined(first, ctx)) return undefined;
       return createAnnotated({
         kind: 'utility',
         op: name === 'Partial' ? 'partial' : 'required',
@@ -376,14 +377,28 @@ function parseRecord(
   if (keyType.flags & ts.TypeFlags.String) {
     return createAnnotated({ kind: 'record', key: parseTypeNode(keyNode, ctx), value });
   }
-  const isString =
-    keyType.isUnion() && keyType.types.some((part) => part.flags & ts.TypeFlags.String);
-  const rest = createIndexSchema([{ isString, schema: value }], ctx, typeNode);
+  const rest = createIndexSchema([{ keyType, schema: value }], ctx, typeNode);
   return createObject([], rest, ctx.objectMode);
+}
+
+/** True when a property must be present but can be `undefined`. */
+function hasRequiredUndefined(node: ts.TypeNode, ctx: ParseContext): boolean {
+  const properties = ctx.checker.getTypeFromTypeNode(node).getProperties();
+  return properties.some((property) => {
+    if (property.flags & ts.SymbolFlags.Optional) return false;
+    const type = ctx.checker.getTypeOfSymbol(property);
+    const parts = type.isUnion() ? type.types : [type];
+    return parts.some((part) => part.flags & (ts.TypeFlags.Undefined | ts.TypeFlags.Unknown));
+  });
 }
 
 /** True for object types with known properties and no index signature. */
 function isPlainObject(node: ts.TypeNode, ctx: ParseContext): boolean {
+  // The schema of an imported type may not have entries
+  const name = ts.isTypeReferenceNode(node) ? node.typeName.getText() : '';
+  const external = ctx.externalImports.get(name);
+  if (external?.resolvedSchemaModule && !external.isObject) return false;
+
   const type = ctx.checker.getTypeFromTypeNode(node);
   const isGlobal = type
     .getSymbol()

@@ -24,6 +24,7 @@ function makeDecl(name: string, deps: string[]): ParsedDeclaration {
     hasUnverifiableType: false,
     hasDefault: false,
     hasReadonly: false,
+    hasLooseReadonly: false,
     isNarrowed: false,
     dependencies: new Set(deps),
   };

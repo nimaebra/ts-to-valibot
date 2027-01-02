@@ -92,4 +92,6 @@ It accepts strings (quotes are optional), numbers, booleans, `null`, arrays, obj
 | `@example`, can be repeated         | `v.examples([...])`                |
 | `@deprecated`                       | `v.metadata({ deprecated: true })` |
 
+An `@example` must be a value of the type, like `@default`. Other text, such as sample code, is left out with an `INVALID_EXAMPLE` warning.
+
 Use `--metadata metadata` to write everything in one `v.metadata({...})`, or `--metadata none` to leave it out.
