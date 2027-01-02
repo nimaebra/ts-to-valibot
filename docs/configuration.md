@@ -70,6 +70,8 @@ Unless you skip it, every generated schema is compared with its source type usin
 - `TYPE_MISMATCH`: the schema doesn't describe the same type. Please [report it](https://github.com/nimaebra/ts-to-valibot/issues); it's usually a bug in this tool.
 - `INVALID_SCHEMA_TS…`: the generated code doesn't compile.
 
+All codes are listed in [diagnostics](diagnostics.md).
+
 Schemas with approximations, which come with a warning, are not compared.
 
 By default, files are written even when there are errors, so that you can look at the result. With `--strict`, nothing is written. A source file with syntax errors never replaces existing output.

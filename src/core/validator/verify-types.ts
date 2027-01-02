@@ -8,8 +8,12 @@ import {
   loadCompilerOptions,
   stripExtension,
 } from '../program';
-import type { Diagnostic, GeneratedSchemaInfo, ValidationMode } from '../types';
-import { generateIntegrationTestFile, isVerifiable } from './generate-test-file';
+import type { Diagnostic, ValidationMode } from '../types';
+import {
+  type CheckedSchema,
+  generateIntegrationTestFile,
+  isVerifiable,
+} from './generate-test-file';
 
 /** A schema imported from another generated file, which may not exist yet. */
 export interface ExternalSchema {
@@ -27,7 +31,7 @@ export interface VerifyTypesOptions {
   schemaCode: string;
   sourceFilePath?: string | undefined;
   tsconfigPath?: string | undefined;
-  schemas: GeneratedSchemaInfo[];
+  schemas: CheckedSchema[];
   validationMode: ValidationMode;
   exactOptionalPropertyTypes?: boolean | undefined;
   externalSchemas?: ExternalSchema[];

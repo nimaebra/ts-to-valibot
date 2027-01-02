@@ -50,7 +50,7 @@ Other utility types, mapped and conditional types, `keyof`, `typeof`, indexed ac
 | `TUPLE_REST_APPROX`                               | `[...string[], number]` is checked as an array of strings and numbers                                                               |
 | `INDEX_KEY_APPROX`                                | Number and template literal keys are not checked, because object keys are strings                                                   |
 | `SYMBOL_KEY_IGNORED`, `CALL_SIGNATURE_IGNORED`    | The rest of the object                                                                                                              |
-| `CLASS_TYPE_APPROX`                               | The public members of your own classes                                                                                              |
+| `CLASS_TYPE_APPROX`                               | The public members of classes that also have private or protected ones                                                              |
 | `ENUM_NOT_EXPORTED`, `ENUM_TYPE_APPROX`           | The enum's values, because the enum itself can't be imported                                                                        |
 | `RECURSIVE_TYPE`, `RECURSIVE_UTILITY`             | Nothing at the marked position. Move the recursive part to its own non-generic type                                                 |
 | `UNRESOLVED_TYPE_REF`, `UNSUPPORTED_COMPLEX_TYPE` | Nothing; see `unsupportedFallback` in [configuration](configuration.md)                                                             |

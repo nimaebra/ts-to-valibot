@@ -1,16 +1,30 @@
 import type { GeneratedSchemaInfo, ValidationMode } from '../types';
 
+/** A generated schema, with what is needed to compare its type with the source type. */
+export interface CheckedSchema extends GeneratedSchemaInfo {
+  /** A default makes the input and output types differ */
+  hasDefault?: boolean;
+  /** Some part can't be compared exactly, so the schema isn't checked */
+  hasUnverifiableType?: boolean;
+  /** `v.readonly()` makes the input and output types differ */
+  hasReadonly?: boolean;
+  /** `readonly` differs between the schema and the source type */
+  hasLooseReadonly?: boolean;
+  /** The schema type is narrower than the source type, so only one direction is checked */
+  isNarrowed?: boolean;
+}
+
 const IDENTICAL_TYPE =
   'type Identical<A, B> = (<T>() => T extends A ? 1 : 2) extends <T>() => T extends B ? 1 : 2 ? true : false;';
 
 export interface GenerateTestFileOptions {
-  schemas: GeneratedSchemaInfo[];
+  schemas: CheckedSchema[];
   sourceImportPath: string;
   schemaImportPath: string;
   validationMode: ValidationMode;
 }
 
-export function isVerifiable(schema: GeneratedSchemaInfo): boolean {
+export function isVerifiable(schema: CheckedSchema): boolean {
   return schema.exported && !schema.hasUnverifiableType;
 }
 
@@ -41,7 +55,7 @@ export function generateIntegrationTestFile(options: GenerateTestFileOptions): s
   return `${lines.join('\n')}\n`;
 }
 
-function createCheck(schema: GeneratedSchemaInfo, mode: ValidationMode): string {
+function createCheck(schema: CheckedSchema, mode: ValidationMode): string {
   const source = `Source.${schema.exportName ?? schema.sourceName}`;
   const output = `v.InferOutput<typeof Schemas.${schema.schemaName}>`;
   const input = `v.InferInput<typeof Schemas.${schema.schemaName}>`;

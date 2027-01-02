@@ -173,11 +173,17 @@ result.dependencies; // project files the source imports, for watchers and cache
 result.getValibotSchemasFile('./models'); // generated code; pass the import path of the source file
 ```
 
+## Stability
+
+`ts-to-valibot` follows semantic versioning. [Stability](docs/stability.md) explains what that covers, which versions are supported, and how to move from 0.x to 1.0. All warnings and errors are listed in [diagnostics](docs/diagnostics.md).
+
 ## Limitations
 
-- **Generic types have no schema of their own.** `Page<T>` is skipped, but `type UserPage = Page<User>` works.
+- **Generic types have no schema of their own.** `Page<T>` is skipped, but `type UserPage = Page<User>` works. Generic types that refer to themselves, such as `Tree<T>`, are only checked down to the first repetition.
+- **Re-exported types are skipped.** For `export type { User } from './user'`, generate schemas for `user.ts` itself.
 - **Some types can't be fully checked at runtime.** Types such as `Uppercase<string>` are checked as strings, functions only as functions, and promises only as promises. You get a warning for each.
 - **Unions use the first member that matches.** Overlapping objects with different optional keys can lose a key; see [supported types](docs/supported-types.md#unions-of-overlapping-objects).
+- **Valibot rejects some values that TypeScript allows.** `number` doesn't accept `NaN`, and `{ a: Map<…> } & { a: Map<…> }` rejects every value, because Valibot can't merge a `Map` or `Set`.
 - **TypeScript 7 isn't supported yet**, because it doesn't include the compiler API this tool uses. Your project can still use it; `ts-to-valibot` installs its own TypeScript 5.8+ or 6.
 
 ## Contributing
