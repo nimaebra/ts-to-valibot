@@ -12,8 +12,7 @@ import {
   createSourceProgram,
   getDependencies,
   getSourceErrors,
-  getSourcePath,
-  stripExtension,
+  getVirtualSpecifier,
 } from './program';
 import type { Diagnostic, GenerateOptions, GenerateResult, GeneratedSchemaInfo } from './types';
 import { generateIntegrationTestFile } from './validator/generate-test-file';
@@ -90,11 +89,10 @@ export function generate(options: GenerateOptions): GenerateResult {
     const externalSchemas = collectExternalSchemas(plannedImports, parsedFile, getSchemaName);
     const modules = [...new Set(externalSchemas.map(({ moduleSpecifier }) => moduleSpecifier))];
     const mapModule = (path: string) => `./__ts2v_external_${modules.indexOf(path)}__`;
-    const sourceName = getSourcePath(options.sourceFilePath).split(/[\\/]/).at(-1)!;
 
     const diagnostics = verifyTypesInMemory({
       sourceText: options.sourceText,
-      schemaCode: emit(`./${stripExtension(sourceName)}`, mapModule),
+      schemaCode: emit(getVirtualSpecifier(options.sourceFilePath), mapModule),
       sourceFilePath: options.sourceFilePath,
       tsconfigPath: options.tsconfigPath,
       schemas,

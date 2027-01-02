@@ -1,4 +1,6 @@
+import path from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { generate } from '../../src/core/generate';
 import type { GenerateOptions } from '../../src/core/types';
 import { accepts, generateModule } from '../helpers/schemas';
 
@@ -750,4 +752,10 @@ describe.each<[string, Partial<GenerateOptions>]>([
     const { schemas } = generateModule(source, { ...options, ...extraOptions });
     expect(Object.keys(schemas).length).toBeGreaterThan(0);
   });
+});
+
+it.each(['x.ts', 'x.tsx', 'x.mts', 'x.cts', 'x.d.ts', 'x.d.mts'])('verifies %s files', (file) => {
+  const sourceText = 'export interface A { a: string; next?: A }';
+  const sourceFilePath = path.resolve(file);
+  expect(generate({ sourceText, sourceFilePath })).toMatchObject({ errors: [], warnings: [] });
 });

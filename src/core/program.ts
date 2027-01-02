@@ -23,6 +23,12 @@ const REQUIRED_COMPILER_OPTIONS: ts.CompilerOptions = {
   module: ts.ModuleKind.ESNext,
   moduleResolution: ts.ModuleResolutionKind.Bundler,
   noEmit: true,
+  // The source file may be a `.tsx` file, or outside of the project's own folders
+  jsx: ts.JsxEmit.Preserve,
+  rootDir: undefined,
+  noLib: false,
+  // Rejects ES module syntax in CommonJS packages, such as installed declaration files
+  verbatimModuleSyntax: false,
   skipLibCheck: true,
   noUnusedLocals: false,
   noUnusedParameters: false,
@@ -176,6 +182,15 @@ export function getSourceErrors({ program, sourceFile }: ProgramContext): Diagno
       { file: sourceFile.fileName, line: line + 1, column: character + 1 },
     );
   });
+}
+
+/** Import specifier of the source file for the in-memory files next to it. */
+export function getVirtualSpecifier(sourceFilePath?: string): string {
+  const fileName = path.basename(getSourcePath(sourceFilePath));
+  // Only `.ts` files are found without an extension in every case
+  const kind = /\.([cm]ts|tsx)$/.exec(fileName)?.[1];
+  const extension = kind ? `.${kind.replace('ts', 'js')}` : '';
+  return `./${stripExtension(fileName)}${extension}`;
 }
 
 /** File name without its TypeScript extension, as used in import paths. */

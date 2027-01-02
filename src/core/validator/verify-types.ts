@@ -4,6 +4,7 @@ import { createDiagnostic } from '../diagnostics';
 import {
   createInMemoryProgram,
   getSourcePath,
+  getVirtualSpecifier,
   loadCompilerOptions,
   stripExtension,
 } from '../program';
@@ -68,7 +69,7 @@ export function verifyTypesInMemory(options: VerifyTypesOptions): Diagnostic[] {
       testPath,
       generateIntegrationTestFile({
         schemas: options.schemas,
-        sourceImportPath: `./${baseName}`,
+        sourceImportPath: getVirtualSpecifier(options.sourceFilePath),
         schemaImportPath: `./${baseName}.__ts2v_schemas__`,
         validationMode: options.validationMode,
       }),
