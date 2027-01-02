@@ -66,7 +66,13 @@ const FILES = {
   'package.json': '{ "name": "consumer", "private": true, "type": "module" }',
   'tsconfig.json': JSON.stringify({
     compilerOptions: { module: 'NodeNext', target: 'ES2022', strict: true, noEmit: true },
-    files: ['consumer.mts', 'consumer.cts', 'out/order.valibot.ts', 'out/order.check.ts'],
+    files: [
+      'consumer.mts',
+      'consumer.cts',
+      'out/order.valibot.ts',
+      'out/order.check.ts',
+      'out/module.valibot.mts',
+    ],
   }),
   'user.ts': `export interface User {
     /** @minLength 2 */
@@ -87,10 +93,12 @@ const FILES = {
   export interface Paid { readonly type: 'paid' | 'refunded'; /** @format bic */ bank: string }
   /** Documented */
   export interface Sent { readonly type: 'sent' }`,
+  'module.mts': `export interface Module { readonly tags: string[]; parent?: Module }`,
   'ts-to-valibot.config.ts': `import { defineConfig } from 'ts-to-valibot';
   export default defineConfig([
     { input: 'user.ts', output: 'out/user.valibot.ts' },
     { input: 'order.ts', output: 'out/order.valibot.ts', testOutput: 'out/order.check.ts' },
+    { input: 'module.mts', output: 'out/module.valibot.mts' },
   ]);`,
   'esm.mjs': `import * as api from 'ts-to-valibot';
   const { errors, schemas } = api.generate({ sourceText: 'export type A = string;' });
@@ -129,7 +137,7 @@ try {
 
   const cli = join(directory, 'node_modules/ts-to-valibot/dist/cli.js');
   const output = run(process.execPath, [cli, '--strict']);
-  assert(output.match(/generated/g)?.length === 2, `Unexpected CLI output:\n${output}`);
+  assert(output.match(/generated/g)?.length === 3, `Unexpected CLI output:\n${output}`);
   const order = readFileSync(join(directory, 'out/order.valibot.ts'), 'utf8');
   assert(order.includes("from './user.valibot.js'"), `Missing schema import:\n${order}`);
 
