@@ -43,8 +43,6 @@ export interface GenerateOptions {
   skipValidation?: boolean;
   /** How strictly type-equivalence is checked */
   validationMode?: ValidationMode;
-  /** CLI only: format generated files with Prettier when it is installed */
-  format?: boolean;
   /** Header comment emitted at the top of generated files, or false to disable */
   headerComment?: string | false;
 }
@@ -84,16 +82,6 @@ export interface GeneratedSchemaInfo {
   isRecursive: boolean;
   /** Declaration kind */
   kind: 'type' | 'interface' | 'enum' | 'constEnum';
-  /** Whether the schema has a default value that causes input/output divergence */
-  hasDefault?: boolean;
-  /** Whether the schema contains constructs whose exact types cannot be verified at runtime */
-  hasUnverifiableType?: boolean;
-  /** Whether the schema contains readonly actions that diverge input/output types */
-  hasReadonly?: boolean;
-  /** Whether `readonly` differs between the schema and the source type */
-  hasLooseReadonly?: boolean;
-  /** Whether the schema type is narrower than the source type (checked in one direction) */
-  isNarrowed?: boolean;
   /** Name the source module exports the declaration under, when it differs from `sourceName` */
   exportName?: string;
 }
@@ -122,6 +110,8 @@ export interface ConfigEntry extends Omit<GenerateOptions, 'sourceText' | 'sourc
   output: string;
   /** Optional destination path for standalone type-equivalence test file */
   testOutput?: string;
+  /** Format generated files with Prettier when it is installed (default: true) */
+  format?: boolean;
 }
 
 export type TsToValibotConfig = ConfigEntry | ConfigEntry[];

@@ -22,7 +22,7 @@ import type {
   GeneratedSchemaInfo,
   SchemaLinker,
 } from './types';
-import { generateIntegrationTestFile } from './validator/generate-test-file';
+import { type CheckedSchema, generateIntegrationTestFile } from './validator/generate-test-file';
 import { type ExternalSchema, verifyTypesInMemory } from './validator/verify-types';
 
 /**
@@ -85,6 +85,9 @@ export function generateLinked(
   const schemas = ordered.map((declaration) =>
     createSchemaInfo(declaration, getSchemaName(declaration.name)),
   );
+  const checkedSchemas = ordered.map((declaration, index) =>
+    createCheckedSchema(declaration, schemas[index]!),
+  );
   const nameErrors = findNameErrors(ordered, getSchemaName, sourceFile.fileName);
   errors.unshift(...sourceErrors);
   errors.push(...nameErrors);
@@ -126,7 +129,7 @@ export function generateLinked(
       schemaCode: emit(getVirtualSpecifier(options.sourceFilePath), mapModule),
       sourceFilePath: options.sourceFilePath,
       tsconfigPath: options.tsconfigPath,
-      schemas,
+      schemas: checkedSchemas,
       validationMode,
       exactOptionalPropertyTypes,
       externalSchemas: externalSchemas.map((schema) => ({
@@ -143,7 +146,12 @@ export function generateLinked(
   return {
     getValibotSchemasFile: (sourceImportPath) => emit(sourceImportPath),
     getIntegrationTestFile: (sourceImportPath, schemaImportPath) =>
-      generateIntegrationTestFile({ schemas, sourceImportPath, schemaImportPath, validationMode }),
+      generateIntegrationTestFile({
+        schemas: checkedSchemas,
+        sourceImportPath,
+        schemaImportPath,
+        validationMode,
+      }),
     schemas,
     errors,
     warnings,
@@ -160,12 +168,17 @@ function createSchemaInfo(declaration: ParsedDeclaration, schemaName: string): G
     isRecursive: declaration.isRecursive,
     kind: declaration.kind,
     ...(exportName && exportName !== name ? { exportName } : {}),
-    ...(declaration.hasDefault ? { hasDefault: true } : {}),
-    ...(declaration.hasUnverifiableType ? { hasUnverifiableType: true } : {}),
-    ...(declaration.hasReadonly ? { hasReadonly: true } : {}),
-    ...(declaration.hasLooseReadonly ? { hasLooseReadonly: true } : {}),
-    ...(declaration.isNarrowed ? { isNarrowed: true } : {}),
   };
+}
+
+/** Add what the type check needs to know, which isn't part of the public result. */
+function createCheckedSchema(
+  declaration: ParsedDeclaration,
+  schema: GeneratedSchemaInfo,
+): CheckedSchema {
+  const { hasDefault, hasUnverifiableType, hasReadonly, hasLooseReadonly, isNarrowed } =
+    declaration;
+  return { ...schema, hasDefault, hasUnverifiableType, hasReadonly, hasLooseReadonly, isNarrowed };
 }
 
 /** Report schema names that would make the generated file invalid. */

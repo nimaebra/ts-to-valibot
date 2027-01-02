@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import type { GeneratedSchemaInfo } from '../../src/core/types';
+import type { CheckedSchema } from '../../src/core/validator/generate-test-file';
 import { verifyTypesInMemory } from '../../src/core/validator/verify-types';
 
-const SCHEMA: GeneratedSchemaInfo = {
+const SCHEMA: CheckedSchema = {
   sourceName: 'Person',
   schemaName: 'personSchema',
   exported: true,
@@ -10,7 +10,7 @@ const SCHEMA: GeneratedSchemaInfo = {
   kind: 'interface',
 };
 
-function verify(schemaBody: string, info: Partial<GeneratedSchemaInfo> = {}, strict = false) {
+function verify(schemaBody: string, info: Partial<CheckedSchema> = {}, strict = false) {
   return verifyTypesInMemory({
     sourceText: 'export interface Person { name: string; age?: number }',
     schemaCode: `import * as v from 'valibot';\n${schemaBody}`,
