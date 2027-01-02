@@ -1,5 +1,17 @@
 # ts-to-valibot
 
+## 0.2.1
+
+### Patch Changes
+
+- 3a0064f: Fix config files with several entries. `--config <name>` now writes the same file as a full run, entries use each other's `getSchemaName` and `nameFilter`, and an entry can no longer overwrite a source file or the output of another entry.
+- 3a0064f: Use `.editorconfig` when formatting, and warn when Prettier fails instead of silently skipping it.
+- 8de0452: Support `.mts`, `.cts`, and `.tsx` inputs, files outside the `rootDir` of `tsconfig.json`, and projects that use `noLib` or `verbatimModuleSyntax`. They failed with errors before.
+- 5c42449: Warn about problems that were silent: types that can't be resolved (`UNRESOLVED_TYPE_REF`, an error with `--strict`), files without anything to generate (`NO_SCHEMAS`), classes that can't be checked (`UNSUPPORTED_CLASS`), and `object` or `{}` (`OBJECT_TYPE_APPROX`).
+- 5c42449: Ignore `@default` and `@example` values that don't fit the type, with an `INVALID_DEFAULT` or `INVALID_EXAMPLE` warning, instead of writing a schema that doesn't compile. Checks that can't apply, such as `@uniqueItems` on `any`, are ignored with a warning too.
+- 5c42449: Fix errors for valid types: `readonly` properties with arrays, tuples, maps, or sets, recursive types with template literals, brands, or private enums, and types that use a utility type on themselves.
+- 5c42449: Fix schemas that rejected valid data or lost part of it: intersections with `@strict` objects, unions where a smaller object came before a larger one, classes imported from modules, symbol index signatures, branded types in mapped types, and `Required` with properties that may be `undefined`.
+
 ## 0.2.0
 
 ### Minor Changes
