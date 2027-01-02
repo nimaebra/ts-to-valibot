@@ -199,6 +199,72 @@ describe('config files', () => {
     expect(missing.output).toContain('No config entry named "nobody"');
   });
 
+  it('generates the same file for a named entry as for a full run', async () => {
+    const project = createProject({
+      'src/common.ts': COMMON,
+      'src/user.ts': USER,
+      'ts-to-valibot.config.mjs': `export default ${ENTRIES}`,
+    });
+    await run(project);
+    expect(await run(project, '--config', 'user', '--check')).toMatchObject({ exitCode: 0 });
+  });
+
+  it('links only schemas that the other entry exports, under their real names', async () => {
+    const project = createProject({
+      'common.ts': `
+        interface Local { l: 1 } export { Local as Renamed };
+        export interface Hidden { h: 1 }
+        export class Model { m = 1 }
+        export interface Tree { t: 1; children?: Tree[] }`,
+      'user.ts': `
+        import type { Hidden, Model, Renamed, Tree } from './common';
+        export interface User extends Tree { r: Renamed; h: Hidden; m: Model; t: 1 }
+        export type Part = Pick<Tree, 't'>;
+        export interface Uses { tree: Tree }`,
+      'ts-to-valibot.config.mjs': `export default [
+        { input: 'common.ts', output: 'common.valibot.ts',
+          getSchemaName: (name) => name + 'Shape', nameFilter: (name) => name !== 'Hidden' },
+        { input: 'user.ts', output: 'user.valibot.ts' },
+      ]`,
+    });
+    const result = await run(project);
+    expect(result).toMatchObject({ exitCode: 0 });
+    expect(result.output).not.toContain('ERROR');
+    const code = project.read('user.valibot.ts');
+    expect(code).toContain('import { LocalShape, TreeShape } from "./common.valibot"');
+    expect(code).not.toContain('.entries');
+  });
+
+  it.each([
+    [`{ input: 'a.ts', output: 'x.ts' }, { input: 'b.ts', output: 'x.ts' }`, 'Several outputs'],
+    [`{ input: 'a.ts', output: 'b.ts' }, { input: 'b.ts', output: 'x.ts' }`, 'must be different'],
+  ])('never overwrites a source or another output: %s', async (entries, message) => {
+    const project = createProject({
+      'a.ts': 'export type A = 1;',
+      'b.ts': 'export type B = 1;',
+      'ts-to-valibot.config.mjs': `export default [${entries}]`,
+    });
+    const result = await run(project);
+    expect(result.exitCode).toBe(1);
+    expect(result.output).toContain(message);
+    expect(project.read('b.ts')).toBe('export type B = 1;');
+    expect(project.exists('x.ts')).toBe(false);
+  });
+
+  it('formats like the project, and warns when Prettier fails', async () => {
+    const project = createProject({
+      'model.ts': MODEL,
+      '.editorconfig': 'root = true\n[*]\nindent_style = space\nindent_size = 6\n',
+    });
+    await run(project, 'model.ts', 'out.ts');
+    expect(project.read('out.ts')).toContain('\n      kind: ');
+
+    const broken = createProject({ 'model.ts': MODEL, '.prettierrc': '{ broken' });
+    const result = await run(broken, 'model.ts', 'out.ts');
+    expect(result.exitCode).toBe(0);
+    expect(result.output).toContain('[WARN] Prettier could not format out.ts');
+  });
+
   it('respects config options, and lets flags override them', async () => {
     const project = createProject({
       'model.ts': MODEL,

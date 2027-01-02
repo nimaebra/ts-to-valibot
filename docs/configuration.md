@@ -33,7 +33,7 @@ Command-line flags override the config. The `--no-variant` and `--no-format` fla
 | `getSchemaName`              | `User → userSchema`  | `(name) => string`                                                                                   |
 | `keepComments`               | `false`              | Copy JSDoc comments to the schemas                                                                   |
 | `headerComment`              | generated-by comment | Text for the top of the file, or `false`                                                             |
-| `format`                     | `true`               | Format with Prettier when it is installed                                                            |
+| `format`                     | `true`               | Format with Prettier and `.editorconfig` when Prettier is installed                                  |
 | `tsconfigPath`               | closest file         | Path to `tsconfig.json`                                                                              |
 | `exactOptionalPropertyTypes` | from `tsconfig.json` | Write `v.exactOptional` for optional properties                                                      |
 | `resolveImportPath`          |                      | See [imports](#imports-between-files)                                                                |
@@ -56,6 +56,10 @@ export default defineConfig({
 ```
 
 Return `undefined` to expand the imported type in place.
+
+Types that the other entry doesn't generate, for example because of its `nameFilter`, are also expanded in place. With `--config <name>`, the entry still imports the schemas of the others, so generate those too.
+
+Two entries can't write the same file, and an output can't be the input of another entry.
 
 Projects with `module` or `moduleResolution` set to `Node16`, `NodeNext`, or similar get `.js` extensions in relative imports.
 

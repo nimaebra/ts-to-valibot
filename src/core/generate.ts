@@ -3,19 +3,25 @@ import { emitValibotFile, getReferenceKey } from './emitter/emit-file';
 import type { ParsedDeclaration, ParsedFile } from './ir';
 import { defaultGetSchemaName, isValidIdentifier } from './naming';
 import { parseFile } from './parser/parse-file';
-import { analyzeDependencyGraph } from './passes/dependency-graph';
+import { analyzeDependencyGraph, propagateFlags } from './passes/dependency-graph';
 import { type PlannedImports, planImports } from './passes/imports-pass';
 import { runObjectPass } from './passes/object-pass';
 import { runUnionPass } from './passes/union-pass';
+import { runUnionOrderPass } from './passes/union-order-pass';
 import { runVariantPass } from './passes/variant-pass';
 import {
   createSourceProgram,
   getDependencies,
   getSourceErrors,
-  getSourcePath,
-  stripExtension,
+  getVirtualSpecifier,
 } from './program';
-import type { Diagnostic, GenerateOptions, GenerateResult, GeneratedSchemaInfo } from './types';
+import type {
+  Diagnostic,
+  GenerateOptions,
+  GenerateResult,
+  GeneratedSchemaInfo,
+  SchemaLinker,
+} from './types';
 import { generateIntegrationTestFile } from './validator/generate-test-file';
 import { type ExternalSchema, verifyTypesInMemory } from './validator/verify-types';
 
@@ -23,6 +29,14 @@ import { type ExternalSchema, verifyTypesInMemory } from './validator/verify-typ
  * Generate Valibot v1 schemas from TypeScript source text.
  */
 export function generate(options: GenerateOptions): GenerateResult {
+  return generateLinked(options);
+}
+
+/** Like `generate`, with exact information about the schemas in other generated files. */
+export function generateLinked(
+  options: GenerateOptions,
+  linkSchema?: SchemaLinker,
+): GenerateResult {
   const getSchemaName = options.getSchemaName ?? defaultGetSchemaName;
   const objectMode = options.objectMode ?? 'object';
   const validationMode = options.validationMode ?? 'assignable';
@@ -42,6 +56,7 @@ export function generate(options: GenerateOptions): GenerateResult {
     includeNonExported: options.includeNonExported ?? false,
     nameFilter: options.nameFilter,
     resolveImportPath: options.resolveImportPath,
+    linkSchema,
   });
 
   const { ordered } = analyzeDependencyGraph(parsedFile);
@@ -61,7 +76,10 @@ export function generate(options: GenerateOptions): GenerateResult {
       ),
     );
   });
+  // The object pass can find more schemas that can't be verified
+  propagateFlags(ordered, parsedFile);
   runVariantPass(parsedFile, options.useVariant ?? true);
+  runUnionOrderPass(parsedFile);
 
   const plannedImports = planImports(ordered);
   const schemas = ordered.map((declaration) =>
@@ -84,17 +102,28 @@ export function generate(options: GenerateOptions): GenerateResult {
       ...(mapSchemaModule ? { mapSchemaModule } : {}),
     });
 
+  if (schemas.length === 0 && sourceErrors.length === 0) {
+    warnings.push(
+      createDiagnostic(
+        'warning',
+        'NO_SCHEMAS',
+        'No schemas were generated. Schemas are made from top-level types, interfaces, and enums ' +
+          'that are exported and not generic; classes, namespaces, and re-exports are skipped.',
+        { file: sourceFile.fileName },
+      ),
+    );
+  }
+
   // These errors already break the generated file, so type errors would only repeat them
   const isBroken = sourceErrors.length > 0 || nameErrors.length > 0;
   if (!options.skipValidation && !isBroken) {
     const externalSchemas = collectExternalSchemas(plannedImports, parsedFile, getSchemaName);
     const modules = [...new Set(externalSchemas.map(({ moduleSpecifier }) => moduleSpecifier))];
     const mapModule = (path: string) => `./__ts2v_external_${modules.indexOf(path)}__`;
-    const sourceName = getSourcePath(options.sourceFilePath).split(/[\\/]/).at(-1)!;
 
     const diagnostics = verifyTypesInMemory({
       sourceText: options.sourceText,
-      schemaCode: emit(`./${stripExtension(sourceName)}`, mapModule),
+      schemaCode: emit(getVirtualSpecifier(options.sourceFilePath), mapModule),
       sourceFilePath: options.sourceFilePath,
       tsconfigPath: options.tsconfigPath,
       schemas,
@@ -134,6 +163,7 @@ function createSchemaInfo(declaration: ParsedDeclaration, schemaName: string): G
     ...(declaration.hasDefault ? { hasDefault: true } : {}),
     ...(declaration.hasUnverifiableType ? { hasUnverifiableType: true } : {}),
     ...(declaration.hasReadonly ? { hasReadonly: true } : {}),
+    ...(declaration.hasLooseReadonly ? { hasLooseReadonly: true } : {}),
     ...(declaration.isNarrowed ? { isNarrowed: true } : {}),
   };
 }
@@ -179,7 +209,7 @@ function collectExternalSchemas(
     )!;
     schemas.set(getReferenceKey(reference), {
       moduleSpecifier: reference.externalModule!,
-      schemaName: getSchemaName(reference.targetName),
+      schemaName: reference.externalSchemaName ?? getSchemaName(reference.targetName),
       sourceModule: info.moduleSpecifier,
       typeName: info.importedName,
       isObject: info.isObject,

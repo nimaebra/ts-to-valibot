@@ -106,6 +106,8 @@ export interface RefNode {
   isLazy?: boolean;
   /** Generated schema module that exports the referenced schema */
   externalModule?: string;
+  /** Name of the schema in `externalModule`, when it isn't the usual one */
+  externalSchemaName?: string;
 }
 
 export type SchemaNode =
@@ -167,6 +169,8 @@ export interface ParsedDeclaration {
   hasUnverifiableType: boolean;
   hasDefault: boolean;
   hasReadonly: boolean;
+  /** `readonly` differs between the schema and the source type, which only matters in strict mode */
+  hasLooseReadonly: boolean;
   /** The inferred schema type is assignable to the source type, but not the reverse */
   isNarrowed: boolean;
   /** Local declaration names this declaration references */
@@ -182,6 +186,8 @@ export interface ExternalImportInfo {
   moduleSpecifier: string;
   /** Resolved generated schema module specifier (if mapped) */
   resolvedSchemaModule?: string;
+  /** Name of the schema in that module, when it isn't the usual one */
+  resolvedSchemaName?: string;
   /** True if the imported type is a plain object, so its schema has `.entries` */
   isObject: boolean;
 }

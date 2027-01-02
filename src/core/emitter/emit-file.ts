@@ -70,19 +70,25 @@ function emitDeclaration(
   options: EmitFileOptions,
 ): string {
   let annotation = '';
+  let cast = '';
   if (declaration.isRecursive) {
     const genericSchema = ctx.tracker.useType('GenericSchema');
     // A type that isn't exported can't be named in the generated file
     const type = declaration.exportName ? ctx.getSourceName(declaration.name) : 'any';
     const hasDifferentInput = declaration.hasDefault || declaration.hasReadonly;
     annotation = `: ${genericSchema}<${hasDifferentInput ? 'any, ' : ''}${type}>`;
+    // The annotation must still match when a part is only checked approximately, and Valibot's
+    // types for loose objects with defaults are too complex to compare
+    const isApproximate =
+      declaration.hasUnverifiableType || (declaration.isNarrowed && declaration.hasDefault);
+    if (isApproximate && type !== 'any') cast = ` as ${genericSchema}<any>`;
   }
 
   const comment = options.keepComments && declaration.comment ? `${declaration.comment}\n` : '';
   const exportKeyword = declaration.exportName ? 'export ' : '';
   const name = options.getSchemaName(declaration.name);
   const expression = emitAnnotatedNode(declaration.schema, ctx);
-  return `${comment}${exportKeyword}const ${name}${annotation} = ${expression};`;
+  return `${comment}${exportKeyword}const ${name}${annotation} = ${expression}${cast};`;
 }
 
 function renderExternalImports(
@@ -93,7 +99,7 @@ function renderExternalImports(
   const modules = new Map<string, Set<string>>();
   for (const reference of plannedImports.externalSchemas) {
     const moduleSpecifier = reference.externalModule!;
-    const schemaName = options.getSchemaName(reference.targetName);
+    const schemaName = getExternalName(reference, options.getSchemaName);
     const localName = localNames.get(getReferenceKey(reference))!;
     const specifiers = modules.get(moduleSpecifier) ?? new Set();
     specifiers.add(schemaName === localName ? schemaName : `${schemaName} as ${localName}`);
@@ -109,6 +115,13 @@ function renderExternalImports(
 
 export function getReferenceKey(reference: RefNode): string {
   return `${reference.externalModule ?? ''}#${reference.targetName}`;
+}
+
+function getExternalName(
+  reference: RefNode,
+  getSchemaName: (identifier: string) => string,
+): string {
+  return reference.externalSchemaName ?? getSchemaName(reference.targetName);
 }
 
 /** Give every imported name a local name that doesn't clash with a generated schema. */
@@ -133,7 +146,7 @@ function allocateNames(
   for (const reference of plannedImports.externalSchemas) {
     const key = getReferenceKey(reference);
     if (!external.has(key)) {
-      external.set(key, allocate(getSchemaName(reference.targetName), 'External'));
+      external.set(key, allocate(getExternalName(reference, getSchemaName), 'External'));
     }
   }
   return { used, source, external };

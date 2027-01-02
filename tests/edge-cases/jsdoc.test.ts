@@ -1,3 +1,4 @@
+import * as v from 'valibot';
 import { describe, expect, it } from 'vitest';
 import { accepts, generateModule } from '../helpers/schemas';
 
@@ -218,5 +219,83 @@ describe('comment placement and text', () => {
     `);
     expect(accepts(schemas.sSchema, { a: 1, b: 1 })).toBe(false);
     expect(accepts(schemas.lSchema, { a: 1, b: 1 })).toBe(true);
+  });
+
+  it('ignores defaults and examples that do not fit the type', () => {
+    const { warnings, code } = generateModule(`
+      export interface A {
+        /** @default 1 */ a: { x: number };
+        /** @default {} */ b: { x: number };
+        /** @default [1] */ c: string[];
+        /** @default null */ d: URL;
+        /** @default {"x":1,"y":2} */ e: { x: number };
+        /** @example const a = make(); */ f: number;
+        /** @example 1 */ g: Map<string, 1>;
+      }
+    `);
+    expect(warnings).toEqual([
+      ...Array.from({ length: 5 }, () => 'INVALID_DEFAULT'),
+      ...Array.from({ length: 2 }, () => 'INVALID_EXAMPLE'),
+    ]);
+    expect(code).not.toContain('v.optional');
+    expect(code).not.toContain('v.examples');
+  });
+
+  it('accepts defaults and examples for structured types', () => {
+    const { schemas, warnings, code } = generateModule(`
+      export enum Level { Low = 1 }
+      export interface A {
+        /** @default {} */ a: { /** @default 1 */ x: number; y?: string };
+        /** @default ["a", 1, 2] */ b: [string, ...number[]];
+        /** @default {"k":[1]} */ c: Record<string, number[]>;
+        /** @default "a" */ d: string | number;
+        /** @default a */ e: \`a\${string}\` & { __brand: 1 };
+        /** @default 2n */ f: 2n | 3n;
+        /** @example 1 */ g?: string;
+        /** @example 2020-01-01 */ h?: Date;
+        /** @example Level.Low */ i?: Level;
+      }
+    `);
+    expect(warnings).toEqual(['TEMPLATE_LITERAL_APPROX', 'BRANDED_TYPE_APPROX']);
+    expect(v.parse(schemas.aSchema!, {})).toEqual({
+      a: { x: 1 },
+      b: ['a', 1, 2],
+      c: { k: [1] },
+      d: 'a',
+      e: 'a',
+      f: 2n,
+    });
+    expect(code).toContain("v.examples(['1'])");
+    expect(code).toContain("v.examples([new Date('2020-01-01T00:00:00.000Z')])");
+    expect(code).toContain('v.examples([1])');
+  });
+
+  it('ignores checks that cannot apply to literals, any, or unresolved types', () => {
+    const { warnings } = generateModule(`
+      export interface A {
+        /** @minimum 1 */ a: 2n;
+        /** @uniqueItems */ b: any;
+        /** @minLength 1 */ c: Missing;
+        /** @minimum 2 */ d: 1 | 2;
+      }
+    `);
+    expect(warnings.toSorted()).toEqual([
+      'INCOMPATIBLE_TAG',
+      'INCOMPATIBLE_TAG',
+      'INCOMPATIBLE_TAG',
+      'UNRESOLVED_TYPE_REF',
+    ]);
+  });
+
+  it('applies checks to references that can be null', () => {
+    const { schemas } = generateModule(`
+      type Tags = string[] | null;
+      export interface A { /** @minItems 1 @uniqueItems */ tags: Tags; /** @maxItems 1 */ b?: Tags }
+    `);
+    expect(accepts(schemas.aSchema, { tags: null, b: null })).toBe(true);
+    expect(accepts(schemas.aSchema, { tags: ['a'] })).toBe(true);
+    expect(accepts(schemas.aSchema, { tags: [] })).toBe(false);
+    expect(accepts(schemas.aSchema, { tags: ['a', 'a'] })).toBe(false);
+    expect(accepts(schemas.aSchema, { tags: null, b: ['a', 'b'] })).toBe(false);
   });
 });

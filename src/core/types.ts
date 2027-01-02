@@ -49,6 +49,20 @@ export interface GenerateOptions {
   headerComment?: string | false;
 }
 
+/** A schema in another generated file. Used by the CLI to link config entries. */
+export interface LinkedSchema {
+  module: string;
+  schemaName: string;
+  isRecursive: boolean;
+}
+
+/** Find the schema of an imported type, or return undefined to convert the type itself. */
+export type SchemaLinker = (
+  importPath: string,
+  fromFile: string,
+  importedName: string,
+) => LinkedSchema | undefined;
+
 export interface Diagnostic {
   level: 'error' | 'warning';
   code: string;
@@ -76,6 +90,8 @@ export interface GeneratedSchemaInfo {
   hasUnverifiableType?: boolean;
   /** Whether the schema contains readonly actions that diverge input/output types */
   hasReadonly?: boolean;
+  /** Whether `readonly` differs between the schema and the source type */
+  hasLooseReadonly?: boolean;
   /** Whether the schema type is narrower than the source type (checked in one direction) */
   isNarrowed?: boolean;
   /** Name the source module exports the declaration under, when it differs from `sourceName` */

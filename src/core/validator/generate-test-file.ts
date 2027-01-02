@@ -1,5 +1,8 @@
 import type { GeneratedSchemaInfo, ValidationMode } from '../types';
 
+const IDENTICAL_TYPE =
+  'type Identical<A, B> = (<T>() => T extends A ? 1 : 2) extends <T>() => T extends B ? 1 : 2 ? true : false;';
+
 export interface GenerateTestFileOptions {
   schemas: GeneratedSchemaInfo[];
   sourceImportPath: string;
@@ -26,17 +29,19 @@ export function generateIntegrationTestFile(options: GenerateTestFileOptions): s
     `import type * as Schemas from '${options.schemaImportPath}';`,
     '',
     'type Extends<A, B> = [A] extends [B] ? true : false;',
-    options.validationMode === 'strict'
-      ? 'type Equal<A, B> = (<T>() => T extends A ? 1 : 2) extends <T>() => T extends B ? 1 : 2 ? true : false;'
-      : 'type Equal<A, B> = [Extends<A, B>, Extends<B, A>] extends [true, true] ? true : false;',
+    'type Same<A, B> = [Extends<A, B>, Extends<B, A>] extends [true, true] ? true : false;',
+    ...(options.validationMode === 'strict' ? [IDENTICAL_TYPE] : []),
     'type AssertTrue<T extends true> = T;',
     '',
-    ...schemas.map((schema) => `export type _check_${schema.sourceName} = ${createCheck(schema)};`),
+    ...schemas.map(
+      (schema) =>
+        `export type _check_${schema.sourceName} = ${createCheck(schema, options.validationMode)};`,
+    ),
   );
   return `${lines.join('\n')}\n`;
 }
 
-function createCheck(schema: GeneratedSchemaInfo): string {
+function createCheck(schema: GeneratedSchemaInfo, mode: ValidationMode): string {
   const source = `Source.${schema.exportName ?? schema.sourceName}`;
   const output = `v.InferOutput<typeof Schemas.${schema.schemaName}>`;
   const input = `v.InferInput<typeof Schemas.${schema.schemaName}>`;
@@ -49,5 +54,7 @@ function createCheck(schema: GeneratedSchemaInfo): string {
   if (schema.hasDefault) {
     return `AssertTrue<Extends<${output}, ${source}> & Extends<${source}, ${input}>>`;
   }
-  return `AssertTrue<Equal<${source}, ${output}>>`;
+  // Valibot can't always express which properties are readonly, so strict mode allows that difference
+  const comparison = mode === 'strict' && !schema.hasLooseReadonly ? 'Identical' : 'Same';
+  return `AssertTrue<${comparison}<${source}, ${output}>>`;
 }

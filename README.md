@@ -177,6 +177,7 @@ result.getValibotSchemasFile('./models'); // generated code; pass the import pat
 
 - **Generic types have no schema of their own.** `Page<T>` is skipped, but `type UserPage = Page<User>` works.
 - **Some types can't be fully checked at runtime.** Types such as `Uppercase<string>` are checked as strings, functions only as functions, and promises only as promises. You get a warning for each.
+- **Unions use the first member that matches.** Overlapping objects with different optional keys can lose a key; see [supported types](docs/supported-types.md#unions-of-overlapping-objects).
 - **TypeScript 7 isn't supported yet**, because it doesn't include the compiler API this tool uses. Your project can still use it; `ts-to-valibot` installs its own TypeScript 5.8+ or 6.
 
 ## Contributing
