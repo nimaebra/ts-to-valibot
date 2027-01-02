@@ -15,7 +15,13 @@ import {
   getSourceErrors,
   getVirtualSpecifier,
 } from './program';
-import type { Diagnostic, GenerateOptions, GenerateResult, GeneratedSchemaInfo } from './types';
+import type {
+  Diagnostic,
+  GenerateOptions,
+  GenerateResult,
+  GeneratedSchemaInfo,
+  SchemaLinker,
+} from './types';
 import { generateIntegrationTestFile } from './validator/generate-test-file';
 import { type ExternalSchema, verifyTypesInMemory } from './validator/verify-types';
 
@@ -23,6 +29,14 @@ import { type ExternalSchema, verifyTypesInMemory } from './validator/verify-typ
  * Generate Valibot v1 schemas from TypeScript source text.
  */
 export function generate(options: GenerateOptions): GenerateResult {
+  return generateLinked(options);
+}
+
+/** Like `generate`, with exact information about the schemas in other generated files. */
+export function generateLinked(
+  options: GenerateOptions,
+  linkSchema?: SchemaLinker,
+): GenerateResult {
   const getSchemaName = options.getSchemaName ?? defaultGetSchemaName;
   const objectMode = options.objectMode ?? 'object';
   const validationMode = options.validationMode ?? 'assignable';
@@ -42,6 +56,7 @@ export function generate(options: GenerateOptions): GenerateResult {
     includeNonExported: options.includeNonExported ?? false,
     nameFilter: options.nameFilter,
     resolveImportPath: options.resolveImportPath,
+    linkSchema,
   });
 
   const { ordered } = analyzeDependencyGraph(parsedFile);
@@ -194,7 +209,7 @@ function collectExternalSchemas(
     )!;
     schemas.set(getReferenceKey(reference), {
       moduleSpecifier: reference.externalModule!,
-      schemaName: getSchemaName(reference.targetName),
+      schemaName: reference.externalSchemaName ?? getSchemaName(reference.targetName),
       sourceModule: info.moduleSpecifier,
       typeName: info.importedName,
       isObject: info.isObject,

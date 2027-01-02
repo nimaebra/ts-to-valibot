@@ -99,7 +99,7 @@ function renderExternalImports(
   const modules = new Map<string, Set<string>>();
   for (const reference of plannedImports.externalSchemas) {
     const moduleSpecifier = reference.externalModule!;
-    const schemaName = options.getSchemaName(reference.targetName);
+    const schemaName = getExternalName(reference, options.getSchemaName);
     const localName = localNames.get(getReferenceKey(reference))!;
     const specifiers = modules.get(moduleSpecifier) ?? new Set();
     specifiers.add(schemaName === localName ? schemaName : `${schemaName} as ${localName}`);
@@ -115,6 +115,13 @@ function renderExternalImports(
 
 export function getReferenceKey(reference: RefNode): string {
   return `${reference.externalModule ?? ''}#${reference.targetName}`;
+}
+
+function getExternalName(
+  reference: RefNode,
+  getSchemaName: (identifier: string) => string,
+): string {
+  return reference.externalSchemaName ?? getSchemaName(reference.targetName);
 }
 
 /** Give every imported name a local name that doesn't clash with a generated schema. */
@@ -139,7 +146,7 @@ function allocateNames(
   for (const reference of plannedImports.externalSchemas) {
     const key = getReferenceKey(reference);
     if (!external.has(key)) {
-      external.set(key, allocate(getSchemaName(reference.targetName), 'External'));
+      external.set(key, allocate(getExternalName(reference, getSchemaName), 'External'));
     }
   }
   return { used, source, external };

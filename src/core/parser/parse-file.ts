@@ -11,7 +11,13 @@ import {
   getChildren,
   primitive,
 } from '../ir';
-import type { Diagnostic, EnumStrategy, ObjectMode, UnsupportedFallback } from '../types';
+import type {
+  Diagnostic,
+  EnumStrategy,
+  ObjectMode,
+  UnsupportedFallback,
+  SchemaLinker,
+} from '../types';
 import { applyJSDoc, applyMetadata } from './apply-jsdoc';
 import {
   type LocalDeclaration,
@@ -34,6 +40,7 @@ export interface ParseFileOptions {
   includeNonExported: boolean;
   nameFilter?: ((identifier: string) => boolean) | undefined;
   resolveImportPath?: ((importPath: string, fromFile: string) => string | undefined) | undefined;
+  linkSchema?: SchemaLinker | undefined;
 }
 
 export interface ParseFileResult {
@@ -227,6 +234,9 @@ function indexImports(options: ParseFileOptions): Map<string, ExternalImportInfo
 
     for (const element of bindings.elements) {
       const importedName = element.propertyName?.text ?? element.name.text;
+      const linked = resolved
+        ? undefined
+        : options.linkSchema?.(moduleSpecifier, sourceFile.fileName, importedName);
       const symbol = checker.getSymbolAtLocation(element.name);
       const target =
         symbol && symbol.flags & ts.SymbolFlags.Alias ? checker.getAliasedSymbol(symbol) : symbol;
@@ -236,6 +246,8 @@ function indexImports(options: ParseFileOptions): Map<string, ExternalImportInfo
         moduleSpecifier,
         isObject: Boolean(
           type &&
+          // Recursive schemas are typed as `v.GenericSchema`, which has no entries
+          !linked?.isRecursive &&
           type.flags & ts.TypeFlags.Object &&
           !checker.isArrayType(type) &&
           !checker.isTupleType(type) &&
@@ -243,6 +255,9 @@ function indexImports(options: ParseFileOptions): Map<string, ExternalImportInfo
           type.getCallSignatures().length === 0,
         ),
         ...(resolved ? { resolvedSchemaModule: resolved } : {}),
+        ...(linked
+          ? { resolvedSchemaModule: linked.module, resolvedSchemaName: linked.schemaName }
+          : {}),
       });
     }
   }

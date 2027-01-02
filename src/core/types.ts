@@ -49,6 +49,20 @@ export interface GenerateOptions {
   headerComment?: string | false;
 }
 
+/** A schema in another generated file. Used by the CLI to link config entries. */
+export interface LinkedSchema {
+  module: string;
+  schemaName: string;
+  isRecursive: boolean;
+}
+
+/** Find the schema of an imported type, or return undefined to convert the type itself. */
+export type SchemaLinker = (
+  importPath: string,
+  fromFile: string,
+  importedName: string,
+) => LinkedSchema | undefined;
+
 export interface Diagnostic {
   level: 'error' | 'warning';
   code: string;

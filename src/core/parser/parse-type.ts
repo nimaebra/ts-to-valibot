@@ -284,6 +284,7 @@ export function createReference(name: string, ctx: ParseContext): RefNode | unde
     kind: 'ref',
     targetName: external.importedName,
     externalModule: external.resolvedSchemaModule,
+    ...(external.resolvedSchemaName ? { externalSchemaName: external.resolvedSchemaName } : {}),
   };
 }
 

@@ -3,7 +3,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createJiti } from 'jiti';
 import type { ConfigEntry, TsToValibotConfig } from '../core/types';
-import { getImportSpecifier, getModuleKey } from './paths';
+import { getModuleKey } from './paths';
 
 const CONFIG_FILENAMES = ['ts', 'mts', 'js', 'mjs', 'cjs'].map(
   (extension) => `ts-to-valibot.config.${extension}`,
@@ -39,31 +39,14 @@ export async function loadConfig(configPath: string): Promise<ConfigEntry[]> {
   return entries as ConfigEntry[];
 }
 
-/**
- * Create a `resolveImportPath` function that links config entries importing each other,
- * so the generated files import each other's schemas.
- */
-export function buildCrossEntryResolver(
+/** Find the config entry that generates the schemas of an imported file. */
+export function findImportedEntry(
   entries: ConfigEntry[],
   cwd: string,
-  usesExplicitExtensions: (outputPath: string, entry: ConfigEntry) => boolean = () => false,
-): (importPath: string, fromFile: string) => string | undefined {
-  const entriesByInput = new Map(
-    entries.map((entry) => [getModuleKey(path.resolve(cwd, entry.input)), entry]),
-  );
-
-  return (importPath, fromFile) => {
-    if (!importPath.startsWith('.')) return undefined;
-    const importedFile = path.resolve(path.dirname(fromFile), importPath);
-    const target = entriesByInput.get(getModuleKey(importedFile));
-    const source = entriesByInput.get(getModuleKey(path.resolve(fromFile)));
-    if (!target || !source) return undefined;
-
-    const sourceOutput = path.resolve(cwd, source.output);
-    return getImportSpecifier(
-      sourceOutput,
-      path.resolve(cwd, target.output),
-      usesExplicitExtensions(sourceOutput, source),
-    );
-  };
+  importPath: string,
+  fromFile: string,
+): ConfigEntry | undefined {
+  if (!importPath.startsWith('.')) return undefined;
+  const importedFile = getModuleKey(path.resolve(path.dirname(fromFile), importPath));
+  return entries.find(({ input }) => getModuleKey(path.resolve(cwd, input)) === importedFile);
 }
